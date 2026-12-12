@@ -87,7 +87,6 @@ loss:
 
 # Logging and Monitoring
 logging:
-  use_wandb: true
   project_name: "qontinui-train"
   experiment_name: "mae_vit_base_pretrain"
   log_interval: 100

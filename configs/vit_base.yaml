@@ -91,7 +91,6 @@ evaluation:
 
 # Logging and Monitoring
 logging:
-  use_wandb: true
   project_name: "qontinui-train"
   experiment_name: "vit_base_gui_detection"
   log_interval: 50  # Log metrics every N batches

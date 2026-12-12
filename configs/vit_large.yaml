@@ -67,7 +67,6 @@ evaluation:
   eval_interval: 10
 
 logging:
-  use_wandb: true
   project_name: "qontinui-train"
   experiment_name: "vit_large_foundation"
   log_interval: 100
