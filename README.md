@@ -513,19 +513,24 @@ qontinui-train/
 ### Installation
 
 ```bash
-# Create virtual environment
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
+# Install the package and the dev group (pytest, ruff, mypy, pre-commit)
+# into a Poetry-managed virtual environment. The path dependencies expect
+# sibling checkouts of qontinui and qontinui-schemas.
+poetry install
 
-# Install dependencies
-pip install -r requirements.txt
+# Optional: also install the security-floors group (transitive-dependency
+# version floors; they bind poetry.lock whether or not you install them)
+poetry install --with security-floors
 
-# Install for development
-pip install -e ".[dev]"
-
-# Install distributed training dependencies
-pip install deepspeed accelerate
+# Distributed training: pip-only, because pyproject.toml declares no group
+# for these
+poetry run pip install deepspeed accelerate
 ```
+
+`requirements.txt` stays for now: some modules import packages it lists that
+`pyproject.toml` does not declare yet (pytorch-lightning, wandb, onnx). Install
+them into the same environment with `poetry run pip install -r requirements.txt`
+when you need those modules.
 
 ### Quick Start
 
