@@ -6,7 +6,7 @@ Implements efficient distributed training across multiple GPUs/TPUs with:
     - Mixed precision training (FP16, BF16)
     - Gradient checkpointing for memory efficiency
     - Efficient data loading (FFCV, WebDataset)
-    - Experiment tracking (Weights & Biases, MLflow)
+    - Experiment tracking (MLflow)
 
 Supports both training from scratch and fine-tuning from pre-trained weights.
 

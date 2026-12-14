@@ -7,7 +7,7 @@ GUI datasets. Supports:
     - Learning rate scheduling
     - Checkpoint saving and resuming
     - Evaluation on validation set
-    - Experiment tracking with Weights & Biases or MLflow
+    - Experiment tracking with MLflow
 
 Usage:
     python training/train.py --config configs/vit_base.yaml --data data/processed
