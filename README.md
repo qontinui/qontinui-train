@@ -528,7 +528,7 @@ poetry run pip install deepspeed accelerate
 ```
 
 `requirements.txt` stays for now: some modules import packages it lists that
-`pyproject.toml` does not declare yet (pytorch-lightning, wandb, onnx). Install
+`pyproject.toml` does not declare yet (pytorch-lightning, onnx). Install
 them into the same environment with `poetry run pip install -r requirements.txt`
 when you need those modules.
 
