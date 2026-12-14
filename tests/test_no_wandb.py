@@ -16,17 +16,28 @@ from pathlib import Path
 import yaml  # type: ignore[import-untyped]
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-WANDB_NAME = re.compile(r"\bwandb\b|WandbLogger")
-REQUIREMENT_LINE = re.compile(r"^\s*wandb\b", re.IGNORECASE)
-IMPORT_LINE = re.compile(r"^\s*(?:import|from)\s")
+WANDB_NAME = re.compile(r"\bwandb\b|\bWandb\w*")
+WANDB_TEXT = re.compile(r"wandb", re.IGNORECASE)
+REQUIREMENT_LINE = re.compile(r"^[^#]*\bwandb\b", re.IGNORECASE)
 
-# Never walked: dataset trees, vendored code and caches. Directories whose name
-# starts with a dot (``.git``, ``.venv``, ``.mypy_cache``) are never walked either.
+# Never walked: vendored code, virtual environments and caches.
 SKIPPED_DIRECTORIES = frozenset(
-    {"__pycache__", "node_modules", "venv", "site-packages", "data", "datasets"}
+    {"__pycache__", "node_modules", "venv", "site-packages", ".git", ".venv", ".tox"}
 )
+# Dataset trees are skipped unless they are Python packages (``data/`` holds one).
+DATA_DIRECTORIES = frozenset({"data", "datasets"})
 # Prose and reference lists that may name W&B; configuration and code may not.
 NON_CONFIG_DIRECTORIES = frozenset({"docs", "reference"})
+
+
+def _walked(here: Path, name: str, top_level: bool, skip: frozenset[str]) -> bool:
+    if name in SKIPPED_DIRECTORIES or name.endswith("_cache"):
+        return False
+    if top_level and name in skip:
+        return False
+    if name in DATA_DIRECTORIES:
+        return (here / name / "__init__.py").is_file()
+    return True
 
 
 def _walk(skip_top_level: frozenset[str] = frozenset()) -> Iterator[Path]:
@@ -37,9 +48,7 @@ def _walk(skip_top_level: frozenset[str] = frozenset()) -> Iterator[Path]:
         subdirectories[:] = sorted(
             name
             for name in subdirectories
-            if not name.startswith(".")
-            and name not in SKIPPED_DIRECTORIES
-            and not (top_level and name in skip_top_level)
+            if _walked(here, name, top_level, skip_top_level)
         )
         for name in sorted(files):
             yield here / name
@@ -49,17 +58,36 @@ def _relative(path: Path) -> str:
     return path.relative_to(REPO_ROOT).as_posix()
 
 
-def _yaml_keys(node: object) -> list[str]:
-    """Return every mapping key in a parsed YAML document, at any depth."""
-    keys: list[str] = []
+def _yaml_strings(node: object) -> list[str]:
+    """Return every mapping key and string value in a parsed YAML document."""
+    strings: list[str] = []
     if isinstance(node, dict):
         for key, value in node.items():
-            keys.append(str(key))
-            keys.extend(_yaml_keys(value))
+            strings.append(str(key))
+            strings.extend(_yaml_strings(value))
     elif isinstance(node, list):
         for item in node:
-            keys.extend(_yaml_keys(item))
-    return keys
+            strings.extend(_yaml_strings(item))
+    elif isinstance(node, str):
+        strings.append(node)
+    return strings
+
+
+def _yaml_wandb_hits(text: str) -> list[str]:
+    """Return the keys and values that name wandb, in every YAML document.
+
+    Text that does not parse is matched as raw text instead, so a template or an
+    unusual tag can never hide a mention or crash the check.
+    """
+    try:
+        strings = [
+            string
+            for document in yaml.safe_load_all(text)
+            for string in _yaml_strings(document)
+        ]
+    except yaml.YAMLError:
+        return [line.strip() for line in text.splitlines() if WANDB_TEXT.search(line)]
+    return [string for string in strings if WANDB_TEXT.search(string)]
 
 
 def _imports_wandb(source: str) -> bool:
@@ -72,11 +100,21 @@ def _imports_wandb(source: str) -> bool:
     try:
         tree = ast.parse(source)
     except SyntaxError:
-        return any(
-            IMPORT_LINE.match(line) and WANDB_NAME.search(line)
-            for line in source.splitlines()
+        return bool(
+            re.search(r"^\s*(?:import|from)\s[^#\n]*\bwandb\b", source, re.MULTILINE)
+            or re.search(r"\bWandb\w*", source)
         )
     for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and node.args:
+            argument = node.args[0]
+            callee = ast.unparse(node.func)
+            if (
+                callee.endswith(("import_module", "__import__"))
+                and isinstance(argument, ast.Constant)
+                and isinstance(argument.value, str)
+                and WANDB_NAME.search(argument.value)
+            ):
+                return True
         if isinstance(node, ast.Import):
             names = [alias.name for alias in node.names]
         elif isinstance(node, ast.ImportFrom):
@@ -92,7 +130,7 @@ def test_requirements_files_have_no_wandb_line() -> None:
     paths = [
         path
         for path in _walk()
-        if path.name.startswith("requirements") and path.suffix == ".txt"
+        if "requirements" in path.name and path.suffix == ".txt"
     ]
     assert REPO_ROOT / "requirements.txt" in paths, "requirements.txt was not found"
     offending = [
@@ -118,15 +156,11 @@ def test_yaml_files_have_no_wandb_key() -> None:
         if path.suffix in {".yaml", ".yml"}
     ]
     assert paths, "found no YAML file, so this check would read nothing"
-    offending: list[str] = []
-    for path in paths:
-        documents = yaml.safe_load_all(path.read_text(encoding="utf-8"))
-        for document in documents:
-            offending.extend(
-                f"{_relative(path)}: {key}"
-                for key in _yaml_keys(document)
-                if "wandb" in key.lower()
-            )
+    offending = [
+        f"{_relative(path)}: {hit}"
+        for path in paths
+        for hit in _yaml_wandb_hits(path.read_text(encoding="utf-8", errors="replace"))
+    ]
     assert offending == [], f"YAML files still carry W&B settings: {offending}"
 
 
@@ -149,6 +183,14 @@ def test_no_python_source_imports_wandb() -> None:
     assert offending == [], f"these files import wandb: {offending}"
 
 
+def test_yaml_scanner_sees_keys_values_documents_and_bad_yaml() -> None:
+    assert _yaml_wandb_hits("a: 1\n---\nwandb: {mode: online}\n") == ["wandb"]
+    assert _yaml_wandb_hits("logger: wandb\n") == ["wandb"]
+    assert _yaml_wandb_hits("loggers: [tensorboard, WandbLogger]\n") == ["WandbLogger"]
+    assert _yaml_wandb_hits("a: {{ wandb }}\n:\t bad: [\n") != []
+    assert _yaml_wandb_hits("a: 1\nb: [x]\n") == []
+
+
 def test_import_detector_sees_every_import_shape() -> None:
     assert _imports_wandb("import wandb\n")
     assert _imports_wandb("import os, wandb\n")
@@ -157,6 +199,10 @@ def test_import_detector_sees_every_import_shape() -> None:
     assert _imports_wandb("from pytorch_lightning.loggers import WandbLogger\n")
     assert _imports_wandb("def f():\n    import wandb\n")
     assert _imports_wandb("from x import (\n    a,\n    WandbLogger,\n)\n")
-    assert _imports_wandb("import wandb ->\n")  # unparseable: line fallback
+    assert _imports_wandb("import wandb ->\n")  # unparseable: fallback
+    assert _imports_wandb("from x import WandbCallback\n")
+    assert _imports_wandb("import importlib\nimportlib.import_module('wandb')\n")
+    assert _imports_wandb("__import__('wandb')\n")
+    assert _imports_wandb("from x import (\n    WandbLogger,\n  ->\n")
     assert not _imports_wandb("import os\nx = 'wandb'\n# import wandb\n")
     assert not _imports_wandb("import wandbish\n")
