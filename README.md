@@ -202,7 +202,7 @@ Design a scalable training infrastructure for models on millions of examples:
    - Model compilation (torch.compile)
 
 5. Experiment management:
-   - MLflow, Weights & Biases integration
+   - MLflow integration
    - Hyperparameter search at scale
    - Model checkpointing strategies
    - Distributed logging and monitoring
