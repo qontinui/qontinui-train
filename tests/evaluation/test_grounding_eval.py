@@ -134,7 +134,9 @@ def test_unreadable_answers_do_not_lower_the_distance(monkeypatch):
     result = _evaluate(monkeypatch, cases)
     expected = pytest.approx(0.1 / 2**0.5)
     assert result["mean_distance_error"] == expected
-    assert [c["mde"] for c in result["per_component"].values()] == [expected]
+    [component] = result["per_component"].values()
+    assert (component["samples"], component["parsed"]) == (2, 1)
+    assert component["mde"] == expected
     assert result["n_failed"] == 1
 
 
@@ -173,9 +175,15 @@ def test_no_image_at_all_is_an_error(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("prompt", "label"), [(UNIT_PROMPT, "500 500"), (THOUSAND_PROMPT, "500 1001")]
+    ("prompt", "label"),
+    [
+        (UNIT_PROMPT, "500 500"),
+        (THOUSAND_PROMPT, "500 1001"),
+        (UNIT_PROMPT, "0.5.1 0.5"),
+        (UNIT_PROMPT, "no point"),
+    ],
 )
-def test_off_scale_ground_truth_is_an_error(monkeypatch, prompt, label):
+def test_unusable_ground_truth_is_an_error(monkeypatch, prompt, label):
     """It's raised before any model call, though the bad sample is the second."""
     monkeypatch.setattr(
         grounding_eval,

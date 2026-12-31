@@ -372,7 +372,7 @@ def evaluate_model(
     Distances average over the answers that could be read. With no such answer,
     ``mean_distance_error`` (and a component's ``mde``) is ``None``.
 
-    Raises ``ValueError`` when a ground-truth point lies outside the scale its
+    Raises ``ValueError`` when a ground-truth point is missing or outside the scale its
     prompt asks for, or when no sample's image can be found, because any score
     computed then would be meaningless.
     """
@@ -403,7 +403,12 @@ def evaluate_model(
     for index, sample in enumerate(samples, start=1):
         gt_point = parse_gt_point(sample)
         scale = point_scale(parse_prompt_text(sample))
-        if gt_point and not all(0.0 <= value <= scale for value in gt_point):
+        if gt_point is None:
+            raise ValueError(
+                f"Sample {index} ({parse_image_path(sample)}) has no readable "
+                "ground-truth point"
+            )
+        if not all(0.0 <= value <= scale for value in gt_point):
             raise ValueError(
                 f"Sample {index} ({parse_image_path(sample)}): ground-truth point "
                 f"{gt_point} is outside [0, {scale:g}], the scale its prompt asks for"
@@ -425,11 +430,7 @@ def evaluate_model(
 
     for sample in tqdm(with_image, desc=f"[{model_name}]", unit="sample"):
         gt_point = parse_gt_point(sample)
-        if gt_point is None:
-            logger.debug("No ground-truth point in sample; skipping")
-            n_failed += 1
-            continue
-
+        assert gt_point is not None  # checked above
         prompt_text = parse_prompt_text(sample)
         scale = point_scale(prompt_text)
         component = extract_component_type(prompt_text)

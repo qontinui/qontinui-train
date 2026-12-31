@@ -13,7 +13,6 @@ import grounding_eval
 import pytest
 from PIL import Image
 
-
 PROMPT = (
     "Locate the following element in the screenshot and output its position as "
     "<point>x y</point> where x and y are integers between 0 and 1000 "
