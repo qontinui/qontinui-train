@@ -43,8 +43,9 @@ JSONL, one VLM-SFT sample per line. Each line is a JSON object with a
 ```
 
 Image paths in the test JSONL must resolve on the machine running
-`grounding_eval.py` (so `file:///` paths relative to this repo, or absolute
-container paths if running inside the eval-desktop image).
+`grounding_eval.py`. A `file:///` URI is always absolute (use container paths
+when running inside the eval-desktop image). To use a relative image path, write
+it as a plain path; it is resolved from the working directory.
 
 ## Populating the benchmark
 

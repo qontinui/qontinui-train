@@ -87,7 +87,7 @@ def _make_loader(target_process: str) -> Callable[[Path], Path]:
             # directory import.
             import sys
 
-            pkg_root = Path(__file__).resolve().parents[3]
+            pkg_root = Path(__file__).resolve().parents[2]
             sys.path.insert(0, str(pkg_root))
             from qontinui_train.evaluation.external_app_splits.loader import (  # type: ignore[no-redef]
                 load_per_domain_splits,

@@ -117,8 +117,7 @@ def _entry_to_eval_sample(entry: dict[str, Any]) -> EvalSample | None:
     image_w, image_h = dims
     nx, ny = _normalized_thousand(bbox, image_w, image_h)
 
-    abs_posix = image_path.resolve().as_posix()
-    uri = f"file:///{abs_posix.lstrip('/')}"
+    uri = image_path.resolve().as_uri()
 
     messages: list[dict[str, Any]] = [
         {

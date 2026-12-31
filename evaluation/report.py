@@ -8,7 +8,7 @@ notice them.
 
 Usage::
 
-    python -m qontinui_train.evaluation.report \\
+    python evaluation/report.py \\
         --eval-output eval_results/screenspot_v2.json \\
         --eval-output eval_results/screenspot_pro.json \\
         --eval-output eval_results/osworld_g.json \\

@@ -167,7 +167,7 @@ def _predict(
 
         # Add the legacy evaluation/ dir to sys.path so
         # `grounding_eval` is importable as a top-level module.
-        eval_legacy = _Path(__file__).resolve().parents[3] / "evaluation"
+        eval_legacy = _Path(__file__).resolve().parents[2] / "evaluation"
         if str(eval_legacy) not in sys.path:
             sys.path.insert(0, str(eval_legacy))
         grounding_eval = importlib.import_module("grounding_eval")
@@ -177,7 +177,7 @@ def _predict(
 
     # Build a VLM SFT-shaped sample on the fly so run_model_inference
     # works unmodified.
-    uri = f"file:///{str(sample['image_path']).lstrip('/')}"
+    uri = _Path(sample["image_path"]).resolve().as_uri()
     vlm_sample = {
         "messages": [
             {

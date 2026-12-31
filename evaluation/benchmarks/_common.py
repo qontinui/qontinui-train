@@ -64,8 +64,7 @@ def make_vlm_sample(
     cx, cy = center_xy
     uri = image_path
     if not uri.startswith("file:///") and not uri.startswith("http"):
-        # Normalize local path to file:// URI (grounding_eval strips the scheme).
-        uri = f"file:///{Path(image_path).as_posix().lstrip('/')}"
+        uri = Path(image_path).resolve().as_uri()
 
     return {
         "messages": [

@@ -37,9 +37,12 @@ Default `<cache_dir>` is `qontinui-train/.benchmark-cache/` (controlled by
 ## Bbox normalization
 
 HF grounding datasets disagree on bbox layout. Each loader documents its
-assumption in its module docstring. All loaders emit the same
-normalized center `<point>cx cy</point>` in `[0, 1]^2`, so
-`grounding_eval.py`'s Acc@center / MDE math is benchmark-agnostic.
+assumption in its module docstring. The HF loaders emit the normalized center
+`<point>cx cy</point>` in `[0, 1]^2`. The `external_app_*` loaders emit integers
+from 0 to 1000, and their prompt asks for that scale. `grounding_eval.py` reads
+the scale from each sample's prompt text and reports Acc@center / MDE as
+fractions of the screen, so results are comparable across benchmarks. A
+ground-truth point outside its scale stops the evaluation with an error.
 
 ## Adding a new benchmark
 

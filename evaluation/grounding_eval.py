@@ -7,12 +7,15 @@ Evaluates any OpenAI-format grounding model against a held-out test set
 
 - Acc@center  – predicted point falls within tolerance of ground-truth point
 - Mean Distance Error (MDE) – normalised Euclidean distance
+
+Both are fractions of the screen. Labels may be 0-to-1 fractions or 0-to-1000
+integers; each sample's prompt text says which.
 - Per-component breakdown
 - Before/after comparison when both baseline and fine-tuned models are given
 
 Usage::
 
-    python -m qontinui_train.evaluation.grounding_eval \\
+    python evaluation/grounding_eval.py \\
       --test-jsonl dataset/vlm_sft/vlm_test.jsonl \\
       --baseline-model ByteDance-Seed/UI-TARS-1.5-7B \\
       --finetuned-model qontinui-grounding-v1 \\
@@ -34,6 +37,13 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, cast
+
+try:
+    from qontinui_train.vlm_sample import image_path_from_uri, point_scale
+except ImportError:
+    # Running as a script from a checkout where the package isn't installed.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from qontinui_train.vlm_sample import image_path_from_uri, point_scale
 
 logger = logging.getLogger(__name__)
 
@@ -181,7 +191,7 @@ def parse_prompt_text(sample: dict[str, Any]) -> str:
 
 
 def parse_image_path(sample: dict[str, Any]) -> Path | None:
-    """Extract the image file path from the user message (``file:///…`` URI)."""
+    """Extract the image file path (a ``file:`` URI or a plain path)."""
     messages = sample.get("messages", [])
     for msg in messages:
         if msg.get("role") == "user":
@@ -190,11 +200,8 @@ def parse_image_path(sample: dict[str, Any]) -> Path | None:
                 for part in content:
                     if part.get("type") == "image":
                         uri: str = part.get("image", "")
-                        if uri.startswith("file:///"):
-                            # Strip the scheme
-                            path_str = uri[len("file:///") :]
-                            # On Windows paths come as C:/... — keep as-is
-                            return Path(path_str)
+                        if uri and not uri.startswith(("http://", "https://")):
+                            return Path(image_path_from_uri(uri))
     return None
 
 
@@ -306,22 +313,33 @@ def run_model_inference(
 def euclidean_distance(
     pred: tuple[float, float],
     gt: tuple[float, float],
+    *,
+    scale: float,
 ) -> float:
-    """Normalised Euclidean distance between two points in [0,1]² space."""
+    """Distance between two points as a fraction of the screen diagonal.
+
+    *scale* is the length of a screen side in the points' own coordinates.
+    """
     dx = pred[0] - gt[0]
     dy = pred[1] - gt[1]
-    return math.sqrt(dx * dx + dy * dy) / _UNIT_DIAGONAL
+    return math.sqrt(dx * dx + dy * dy) / (_UNIT_DIAGONAL * scale)
 
 
 def is_within_tolerance(
     pred: tuple[float, float],
     gt: tuple[float, float],
     tolerance: float,
+    *,
+    scale: float,
 ) -> bool:
-    """Return True when the raw (un-normalised) distance is ≤ *tolerance*."""
+    """Return True when the points are at most *tolerance* of a screen side apart.
+
+    The tolerance is scaled up rather than the points down, so a 0-to-1000 point
+    exactly on the boundary isn't lost to rounding.
+    """
     dx = pred[0] - gt[0]
     dy = pred[1] - gt[1]
-    return math.sqrt(dx * dx + dy * dy) <= tolerance
+    return math.sqrt(dx * dx + dy * dy) <= tolerance * scale
 
 
 # ---------------------------------------------------------------------------
@@ -341,6 +359,9 @@ def evaluate_model(
     Returns a results dict with keys:
         ``acc_center``, ``mean_distance_error``, ``per_component``,
         ``n_total``, ``n_parsed``, ``n_failed``
+
+    Raises ``ValueError`` when a ground-truth point lies outside the scale its
+    prompt asks for, because any score computed from it would be meaningless.
     """
     try:
         from tqdm import tqdm  # type: ignore[import-untyped]
@@ -365,7 +386,9 @@ def evaluate_model(
 
     logger.info("Evaluating model '%s' on %d samples …", model_name, n_total)
 
-    for sample in tqdm(samples, desc=f"[{model_name}]", unit="sample"):
+    for index, sample in enumerate(
+        tqdm(samples, desc=f"[{model_name}]", unit="sample"), start=1
+    ):
         gt_point = parse_gt_point(sample)
         if gt_point is None:
             logger.debug("No ground-truth point in sample; skipping")
@@ -373,6 +396,12 @@ def evaluate_model(
             continue
 
         prompt_text = parse_prompt_text(sample)
+        scale = point_scale(prompt_text)
+        if not all(0.0 <= value <= scale for value in gt_point):
+            raise ValueError(
+                f"Sample {index} ({parse_image_path(sample)}): ground-truth point "
+                f"{gt_point} is outside [0, {scale:g}], the scale its prompt asks for"
+            )
         component = extract_component_type(prompt_text)
 
         raw_output = run_model_inference(sample, model_name, api_base)
@@ -389,8 +418,8 @@ def evaluate_model(
             continue
 
         n_parsed += 1
-        hit = is_within_tolerance(pred_point, gt_point, tolerance)
-        dist = euclidean_distance(pred_point, gt_point)
+        hit = is_within_tolerance(pred_point, gt_point, tolerance, scale=scale)
+        dist = euclidean_distance(pred_point, gt_point, scale=scale)
 
         if hit:
             correct += 1
@@ -614,7 +643,7 @@ def _build_parser() -> argparse.ArgumentParser:
         default=0.05,
         type=float,
         metavar="T",
-        help="Normalised-distance tolerance for Acc@center",
+        help="Acc@center tolerance, as a fraction of a screen side",
     )
     parser.add_argument(
         "--grounding-dir",
@@ -636,7 +665,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Entry point for ``python -m qontinui_train.evaluation.grounding_eval``."""
+    """Entry point for ``python evaluation/grounding_eval.py``."""
     parser = _build_parser()
     args = parser.parse_args(argv)
 
