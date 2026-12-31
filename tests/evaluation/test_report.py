@@ -140,4 +140,10 @@ def test_missing_images_show_in_the_cell(tmp_path: Path):
     blob = json.loads(path.read_text(encoding="utf-8"))
     blob["results"][0]["n_missing_images"] = 9
 
-    assert "1.000 / 0.000 (9 without image)" in build_markdown([(path, blob)])
+    path.write_text(json.dumps(blob), encoding="utf-8")
+    out_md = tmp_path / "report.md"
+
+    main(["--eval-output", str(path), "--output-md", str(out_md)])
+
+    body = out_md.read_text(encoding="utf-8")
+    assert "1.000 / 0.000 (9 without image)" in body
