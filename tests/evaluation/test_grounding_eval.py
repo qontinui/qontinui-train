@@ -130,8 +130,15 @@ def test_mixed_scales_are_scored_per_sample(monkeypatch):
     ("prompt", "label"), [(UNIT_PROMPT, "500 500"), (THOUSAND_PROMPT, "500 1001")]
 )
 def test_off_scale_ground_truth_is_an_error(monkeypatch, prompt, label):
-    with pytest.raises(ValueError, match="Sample 1 .*nowhere.png.*ground-truth point"):
-        _evaluate(monkeypatch, [(prompt, label, "0.5 0.5")])
+    """It's raised before any model call, though the bad sample is the second."""
+    monkeypatch.setattr(
+        grounding_eval,
+        "run_model_inference",
+        lambda *_args: pytest.fail("model called"),
+    )
+    samples = [_sample(UNIT_PROMPT, "0.5 0.5"), _sample(prompt, label)]
+    with pytest.raises(ValueError, match="Sample 2 .*nowhere.png.*ground-truth point"):
+        grounding_eval.evaluate_model(samples, "model", "http://unused", 0.05)
 
 
 def test_every_producer_reads_as_its_own_scale(tmp_path):

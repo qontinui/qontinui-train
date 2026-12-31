@@ -7,11 +7,11 @@ Evaluates any OpenAI-format grounding model against a held-out test set
 
 - Acc@center  – predicted point falls within tolerance of ground-truth point
 - Mean Distance Error (MDE) – normalised Euclidean distance
-
-Both are fractions of the screen. Labels may be 0-to-1 fractions or 0-to-1000
-integers; each sample's prompt text says which.
 - Per-component breakdown
 - Before/after comparison when both baseline and fine-tuned models are given
+
+Both metrics are fractions of the screen. Labels may be 0-to-1 fractions or
+0-to-1000 integers; each sample's prompt text says which.
 
 Usage::
 
@@ -386,9 +386,17 @@ def evaluate_model(
 
     logger.info("Evaluating model '%s' on %d samples …", model_name, n_total)
 
-    for index, sample in enumerate(
-        tqdm(samples, desc=f"[{model_name}]", unit="sample"), start=1
-    ):
+    # Checked before the first model call, so a bad label can't waste a run.
+    for index, sample in enumerate(samples, start=1):
+        gt_point = parse_gt_point(sample)
+        scale = point_scale(parse_prompt_text(sample))
+        if gt_point and not all(0.0 <= value <= scale for value in gt_point):
+            raise ValueError(
+                f"Sample {index} ({parse_image_path(sample)}): ground-truth point "
+                f"{gt_point} is outside [0, {scale:g}], the scale its prompt asks for"
+            )
+
+    for sample in tqdm(samples, desc=f"[{model_name}]", unit="sample"):
         gt_point = parse_gt_point(sample)
         if gt_point is None:
             logger.debug("No ground-truth point in sample; skipping")
@@ -397,11 +405,6 @@ def evaluate_model(
 
         prompt_text = parse_prompt_text(sample)
         scale = point_scale(prompt_text)
-        if not all(0.0 <= value <= scale for value in gt_point):
-            raise ValueError(
-                f"Sample {index} ({parse_image_path(sample)}): ground-truth point "
-                f"{gt_point} is outside [0, {scale:g}], the scale its prompt asks for"
-            )
         component = extract_component_type(prompt_text)
 
         raw_output = run_model_inference(sample, model_name, api_base)
