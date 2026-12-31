@@ -5,13 +5,21 @@ runner execution and automatically exports them to training datasets for
 qontinui-train. It integrates with UnifiedDataCollector to capture execution data.
 """
 
+from __future__ import annotations
+
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from exporters.training_data_exporter import ExportStatistics, TrainingDataExporter
-from models.action_execution_record import ActionExecutionRecord
+from qontinui_train.export.training_data_exporter import (
+    ExportStatistics,
+    TrainingDataExporter,
+)
+
+if TYPE_CHECKING:
+    # Defined in the runner's python-bridge, which passes the records in.
+    from models.action_execution_record import ActionExecutionRecord
 
 logger = logging.getLogger(__name__)
 

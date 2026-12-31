@@ -347,6 +347,11 @@ def is_within_tolerance(
 # ---------------------------------------------------------------------------
 
 
+def _has_image(sample: dict[str, Any]) -> bool:
+    image_path = parse_image_path(sample)
+    return image_path is not None and image_path.is_file()
+
+
 def evaluate_model(
     samples: list[dict[str, Any]],
     model_name: str,
@@ -358,10 +363,17 @@ def evaluate_model(
 
     Returns a results dict with keys:
         ``acc_center``, ``mean_distance_error``, ``per_component``,
-        ``n_total``, ``n_parsed``, ``n_failed``
+        ``n_total``, ``n_parsed``, ``n_failed``, ``n_missing_images``
+
+    A sample whose image can't be found is never sent to the model. It counts in
+    ``n_total`` and ``n_missing_images`` but not towards accuracy.
+
+    Distances average over the answers that could be read. With no such answer,
+    ``mean_distance_error`` (and a component's ``mde``) is ``None``.
 
     Raises ``ValueError`` when a ground-truth point lies outside the scale its
-    prompt asks for, because any score computed from it would be meaningless.
+    prompt asks for, or when no sample's image can be found, because any score
+    computed then would be meaningless.
     """
     try:
         from tqdm import tqdm  # type: ignore[import-untyped]
@@ -379,9 +391,9 @@ def evaluate_model(
     correct = 0
     distance_sum = 0.0
 
-    # Per-component accumulators: {component: {"correct": int, "total": int, "dist_sum": float}}
+    # Per-component accumulators
     per_component: dict[str, dict[str, Any]] = defaultdict(
-        lambda: {"correct": 0, "total": 0, "dist_sum": 0.0}
+        lambda: {"correct": 0, "total": 0, "parsed": 0, "dist_sum": 0.0}
     )
 
     logger.info("Evaluating model '%s' on %d samples …", model_name, n_total)
@@ -396,7 +408,21 @@ def evaluate_model(
                 f"{gt_point} is outside [0, {scale:g}], the scale its prompt asks for"
             )
 
-    for sample in tqdm(samples, desc=f"[{model_name}]", unit="sample"):
+    with_image = [sample for sample in samples if _has_image(sample)]
+    n_missing_images = n_total - len(with_image)
+    if n_total > 0 and not with_image:
+        raise ValueError(
+            f"None of the {n_total} samples has an image that can be found "
+            f"(the first one is {parse_image_path(samples[0])})"
+        )
+    if n_missing_images:
+        logger.warning(
+            "%d of %d samples have no image that can be found; not scoring them",
+            n_missing_images,
+            n_total,
+        )
+
+    for sample in tqdm(with_image, desc=f"[{model_name}]", unit="sample"):
         gt_point = parse_gt_point(sample)
         if gt_point is None:
             logger.debug("No ground-truth point in sample; skipping")
@@ -431,11 +457,12 @@ def evaluate_model(
         per_component[component]["total"] += 1
         if hit:
             per_component[component]["correct"] += 1
+        per_component[component]["parsed"] += 1
         per_component[component]["dist_sum"] += dist
 
     # Aggregate
-    acc_center = correct / n_total if n_total > 0 else 0.0
-    mde = distance_sum / n_total if n_total > 0 else 0.0
+    acc_center = correct / len(with_image) if with_image else 0.0
+    mde = distance_sum / n_parsed if n_parsed > 0 else None
 
     comp_results: dict[str, dict[str, Any]] = {}
     for comp, data in sorted(per_component.items()):
@@ -443,7 +470,7 @@ def evaluate_model(
         comp_results[comp] = {
             "samples": total,
             "acc_center": data["correct"] / total if total > 0 else 0.0,
-            "mde": data["dist_sum"] / total if total > 0 else 0.0,
+            "mde": data["dist_sum"] / data["parsed"] if data["parsed"] > 0 else None,
         }
 
     return {
@@ -451,6 +478,7 @@ def evaluate_model(
         "n_total": n_total,
         "n_parsed": n_parsed,
         "n_failed": n_failed,
+        "n_missing_images": n_missing_images,
         "acc_center": acc_center,
         "mean_distance_error": mde,
         "per_component": comp_results,
@@ -462,8 +490,16 @@ def evaluate_model(
 # ---------------------------------------------------------------------------
 
 
-def _fmt(value: float, decimals: int = 3) -> str:
-    return f"{value:.{decimals}f}"
+def _fmt(value: float | None, decimals: int = 3) -> str:
+    return "n/a" if value is None else f"{value:.{decimals}f}"
+
+
+def _mde_delta(baseline: dict[str, Any], finetuned: dict[str, Any]) -> float | None:
+    """Change in mean distance error, or ``None`` when either model has none."""
+    before, after = baseline["mean_distance_error"], finetuned["mean_distance_error"]
+    if before is None or after is None:
+        return None
+    return cast("float", after - before)
 
 
 def print_results(
@@ -481,7 +517,7 @@ def print_results(
         print(f"  Mean Distance Error: {_fmt(res['mean_distance_error'])}")
         print(
             f"  Samples: {res['n_total']}  parsed: {res['n_parsed']}  "
-            f"failed: {res['n_failed']}"
+            f"failed: {res['n_failed']}  missing image: {res['n_missing_images']}"
         )
         print()
 
@@ -508,7 +544,7 @@ def print_results(
         ):
             print(
                 f"{comp:<20}  {data['samples']:>7}  "
-                f"{data['acc_center']:>10.3f}  {data['mde']:>8.3f}"
+                f"{data['acc_center']:>10.3f}  {_fmt(data['mde']):>8}"
             )
         print()
 
@@ -516,7 +552,7 @@ def print_results(
     if len(results) == 2:
         baseline, finetuned = results[0], results[1]
         acc_delta = finetuned["acc_center"] - baseline["acc_center"]
-        mde_delta = finetuned["mean_distance_error"] - baseline["mean_distance_error"]
+        mde_delta = _mde_delta(baseline, finetuned)
 
         def _pct(delta: float, base: float) -> str:
             if base == 0.0:
@@ -528,10 +564,13 @@ def print_results(
             f"Acc@center:   {acc_delta:+.3f} "
             f"({_pct(acc_delta, baseline['acc_center'])})"
         )
-        print(
-            f"MDE:          {mde_delta:+.3f} "
-            f"({_pct(mde_delta, baseline['mean_distance_error'])})"
-        )
+        if mde_delta is None:
+            print("MDE:          n/a")
+        else:
+            print(
+                f"MDE:          {mde_delta:+.3f} "
+                f"({_pct(mde_delta, baseline['mean_distance_error'])})"
+            )
         print()
 
 
@@ -774,11 +813,9 @@ def main(argv: list[str] | None = None) -> None:
     if len(all_results) == 2:
         baseline_acc = all_results[0]["acc_center"]
         finetuned_acc = all_results[1]["acc_center"]
-        baseline_mde = all_results[0]["mean_distance_error"]
-        finetuned_mde = all_results[1]["mean_distance_error"]
         payload["improvement"] = {
             "acc_center_delta": finetuned_acc - baseline_acc,
-            "mde_delta": finetuned_mde - baseline_mde,
+            "mde_delta": _mde_delta(all_results[0], all_results[1]),
         }
 
     with open(results_path, "w", encoding="utf-8") as fh:

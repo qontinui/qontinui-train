@@ -22,11 +22,10 @@ import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import numpy.typing as npt
-from models.action_execution_record import ActionExecutionRecord
 from PIL import Image
 from qontinui_schemas.common import utc_now
 
@@ -41,6 +40,10 @@ try:
     CLICK_ANALYSIS_AVAILABLE = True
 except ImportError:
     CLICK_ANALYSIS_AVAILABLE = False
+
+if TYPE_CHECKING:
+    # Defined in the runner's python-bridge, which passes the records in.
+    from models.action_execution_record import ActionExecutionRecord
 
 logger = logging.getLogger(__name__)
 

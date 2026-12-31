@@ -12,7 +12,7 @@ MODEL_QONTINUI = "qontinui-grounding-v1"
 
 
 def _write_eval_blob(
-    path: Path, benchmark: str, entries: list[tuple[str, float, float]]
+    path: Path, benchmark: str, entries: list[tuple[str, float, float | None]]
 ) -> None:
     blob = {
         "test_jsonl": f"/tmp/{benchmark}.jsonl",
@@ -71,6 +71,13 @@ def test_build_markdown_two_benchmarks_two_models(tmp_path: Path):
     # Cells include Acc / MDE
     assert "0.943 / 0.021" in md
     assert "0.500 / 0.077" in md
+
+
+def test_build_markdown_without_a_distance(tmp_path: Path):
+    p = tmp_path / "e.json"
+    _write_eval_blob(p, "internal", [(MODEL_QONTINUI, 0.0, None)])
+    md = build_markdown([(p, json.loads(p.read_text(encoding="utf-8")))])
+    assert "| internal | 0.000 / n/a |" in md
 
 
 def test_build_markdown_flags_reproduction_failures(tmp_path: Path):

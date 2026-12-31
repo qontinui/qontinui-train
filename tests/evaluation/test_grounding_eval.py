@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import runpy
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,20 +14,14 @@ from benchmarks._common import make_vlm_sample
 from PIL import Image
 from qontinui.vga.prompts import GROUND_PROMPT_TEMPLATE
 
-import qontinui_train
 from qontinui_train.evaluation import shadow_eval
 from qontinui_train.evaluation.external_app_splits.loader import (
     load_per_domain_splits,
 )
+from qontinui_train.export.grounding_to_vlm import _PROMPT_TEMPLATES
 from qontinui_train.vlm_sample import element_description, point_scale
 
 THOUSAND_PROMPT = GROUND_PROMPT_TEMPLATE.format(description="Save button")
-# Run as a file: importing it through ``qontinui_train.export`` needs an
-# ``ActionExecutionRecord`` module that this environment doesn't have.
-_PROMPT_TEMPLATES = runpy.run_path(
-    str(Path(qontinui_train.__file__).parent.joinpath("export", "grounding_to_vlm.py"))
-)["_PROMPT_TEMPLATES"]
-
 UNIT_PROMPT = "Find and point to: the Save button"
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows paths")
@@ -51,16 +44,23 @@ def _sample(prompt: str, answer: str, image: str = "/nowhere.png") -> dict[str, 
 
 
 def _evaluate(
-    monkeypatch: pytest.MonkeyPatch, cases: list[tuple[str, str, str]]
+    monkeypatch: pytest.MonkeyPatch,
+    cases: list[tuple[str, str, str]],
+    missing_images: int = 0,
 ) -> dict[str, Any]:
-    """Score ``(prompt, label, model answer)`` cases at the default tolerance."""
+    """Score ``(prompt, label, model answer)`` cases at the default tolerance.
+
+    *missing_images* more samples point at a file that doesn't exist.
+    """
     answers = iter([f"<point>{answer}</point>" for _, _, answer in cases])
     monkeypatch.setattr(
         grounding_eval, "run_model_inference", lambda *_args, **_kw: next(answers)
     )
     tolerance = grounding_eval._build_parser().parse_args([]).tolerance
     return grounding_eval.evaluate_model(
-        [_sample(prompt, label) for prompt, label, _ in cases],
+        # The model is a stand-in, so any file that exists will do as the image.
+        [_sample(prompt, label, __file__) for prompt, label, _ in cases]
+        + [_sample(UNIT_PROMPT, "0.5 0.5")] * missing_images,
         "model",
         "http://unused",
         tolerance,
@@ -124,6 +124,40 @@ def test_mixed_scales_are_scored_per_sample(monkeypatch):
     )
     assert result["acc_center"] == 0.5
     assert result["mean_distance_error"] == pytest.approx(0.22 / 2**0.5 / 4)
+
+
+# --- samples without a score -------------------------------------------------
+
+
+def test_unreadable_answers_do_not_lower_the_distance(monkeypatch):
+    cases = [(UNIT_PROMPT, "0.5 0.5", "0.6 0.5"), (UNIT_PROMPT, "0.5 0.5", "none")]
+    result = _evaluate(monkeypatch, cases)
+    expected = pytest.approx(0.1 / 2**0.5)
+    assert result["mean_distance_error"] == expected
+    assert [c["mde"] for c in result["per_component"].values()] == [expected]
+    assert result["n_failed"] == 1
+
+
+def test_no_readable_answer_means_no_distance(monkeypatch, capsys):
+    good = _evaluate(monkeypatch, [(UNIT_PROMPT, "0.5 0.5", "0.5 0.5")])
+    bad = _evaluate(monkeypatch, [(UNIT_PROMPT, "0.5 0.5", "none")])
+    assert bad["mean_distance_error"] is None
+    assert [c["mde"] for c in bad["per_component"].values()] == [None]
+    grounding_eval.print_results([good, bad])
+    assert "MDE:          n/a" in capsys.readouterr().out
+
+
+def test_missing_images_are_counted_not_scored(monkeypatch):
+    cases = [(UNIT_PROMPT, "0.5 0.5", "0.5 0.5")]
+    result = _evaluate(monkeypatch, cases, missing_images=3)
+    assert result["acc_center"] == 1.0
+    assert (result["n_total"], result["n_missing_images"]) == (4, 3)
+    assert result["n_failed"] == 0
+
+
+def test_no_image_at_all_is_an_error(monkeypatch):
+    with pytest.raises(ValueError, match="None of the 2 samples .*nowhere.png"):
+        _evaluate(monkeypatch, [], missing_images=2)
 
 
 @pytest.mark.parametrize(

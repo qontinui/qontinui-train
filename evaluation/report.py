@@ -86,10 +86,11 @@ def _fmt_cell(
     *,
     flagged: bool,
 ) -> str:
-    if acc is None or mde is None:
+    if acc is None:
         return "-"
     marker = " !!" if flagged else ""
-    return f"{acc:.3f} / {mde:.3f}{marker}"
+    distance = "n/a" if mde is None else f"{mde:.3f}"
+    return f"{acc:.3f} / {distance}{marker}"
 
 
 def build_markdown(
@@ -103,7 +104,7 @@ def build_markdown(
         List of ``(source_path, parsed_json)`` pairs.
     """
     # benchmarks[benchmark][model] = (acc, mde, flagged)
-    benchmarks: dict[str, dict[str, tuple[float, float, bool]]] = {}
+    benchmarks: dict[str, dict[str, tuple[float, float | None, bool]]] = {}
     model_order: list[str] = []
 
     for source, blob in eval_blobs:
@@ -116,7 +117,8 @@ def build_markdown(
             if model not in model_order:
                 model_order.append(model)
             acc = float(result.get("acc_center", 0.0))
-            mde = float(result.get("mean_distance_error", 0.0))
+            # None when the model gave no answer that could be read.
+            mde = result.get("mean_distance_error")
             reproduces, _delta = check_published_reproduction(
                 benchmark=benchmark, model_id=model, actual_acc_center=acc
             )
