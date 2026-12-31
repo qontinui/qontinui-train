@@ -138,6 +138,18 @@ def test_unreadable_answers_do_not_lower_the_distance(monkeypatch):
     assert result["n_failed"] == 1
 
 
+@pytest.mark.parametrize(
+    "answer", ["0.5 0.5.1", "<point>0.5.1 0.5</point>", ". .", "0.5 .", "1..2 3"]
+)
+def test_malformed_numbers_are_unreadable_not_a_crash(answer):
+    assert grounding_eval.parse_point(answer) is None
+
+
+@pytest.mark.parametrize("answer", ["0.5 .25", "<point>0.50 0.25</point>"])
+def test_ordinary_numbers_are_read(answer):
+    assert grounding_eval.parse_point(answer) == (0.5, 0.25)
+
+
 def test_no_readable_answer_means_no_distance(monkeypatch, capsys):
     good = _evaluate(monkeypatch, [(UNIT_PROMPT, "0.5 0.5", "0.5 0.5")])
     bad = _evaluate(monkeypatch, [(UNIT_PROMPT, "0.5 0.5", "none")])

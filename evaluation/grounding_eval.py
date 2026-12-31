@@ -51,8 +51,9 @@ logger = logging.getLogger(__name__)
 # Regex patterns for parsing model output
 # ---------------------------------------------------------------------------
 
-_POINT_RE = re.compile(r"<point>\s*([\d.]+)\s+([\d.]+)\s*</point>")
-_BARE_RE = re.compile(r"^\s*([\d.]+)\s+([\d.]+)\s*$")
+_NUMBER = r"(\d+(?:\.\d*)?|\.\d+)"
+_POINT_RE = re.compile(rf"<point>\s*{_NUMBER}\s+{_NUMBER}\s*</point>")
+_BARE_RE = re.compile(rf"^\s*{_NUMBER}\s+{_NUMBER}\s*$")
 
 # Diagonal of the normalised unit square used for MDE normalisation
 _UNIT_DIAGONAL = math.sqrt(2)
@@ -469,6 +470,7 @@ def evaluate_model(
         total = data["total"]
         comp_results[comp] = {
             "samples": total,
+            "parsed": data["parsed"],
             "acc_center": data["correct"] / total if total > 0 else 0.0,
             "mde": data["dist_sum"] / data["parsed"] if data["parsed"] > 0 else None,
         }
@@ -534,7 +536,7 @@ def print_results(
     if target_res and target_res.get("per_component"):
         label = target_res["model"]
         print(f"--- Per-Component Breakdown ({label}) ---")
-        header = f"{'Component':<20}  {'Samples':>7}  {'Acc@center':>10}  {'MDE':>8}"
+        header = f"{'Component':<20}  {'Samples':>7}  {'Parsed':>6}  {'Acc@center':>10}  {'MDE':>8}"
         print(header)
         print("-" * len(header))
         for comp, data in sorted(
@@ -543,7 +545,7 @@ def print_results(
             reverse=True,
         ):
             print(
-                f"{comp:<20}  {data['samples']:>7}  "
+                f"{comp:<20}  {data['samples']:>7}  {data['parsed']:>6}  "
                 f"{data['acc_center']:>10.3f}  {_fmt(data['mde']):>8}"
             )
         print()

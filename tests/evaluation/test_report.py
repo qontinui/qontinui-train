@@ -132,3 +132,12 @@ def test_main_writes_output_md(tmp_path: Path):
     body = out_md.read_text(encoding="utf-8")
     assert MODEL_UITARS in body
     assert "screenspot_v2" in body
+
+
+def test_missing_images_show_in_the_cell(tmp_path: Path):
+    path = tmp_path / "internal.json"
+    _write_eval_blob(path, "internal", [(MODEL_QONTINUI, 1.0, 0.0)])
+    blob = json.loads(path.read_text(encoding="utf-8"))
+    blob["results"][0]["n_missing_images"] = 9
+
+    assert "1.000 / 0.000 (9 without image)" in build_markdown([(path, blob)])

@@ -85,10 +85,13 @@ def _fmt_cell(
     mde: float | None,
     *,
     flagged: bool,
+    missing_images: int = 0,
 ) -> str:
     if acc is None:
         return "-"
     marker = " !!" if flagged else ""
+    if missing_images:
+        marker += f" ({missing_images} without image)"
     distance = "n/a" if mde is None else f"{mde:.3f}"
     return f"{acc:.3f} / {distance}{marker}"
 
@@ -103,8 +106,8 @@ def build_markdown(
     eval_blobs:
         List of ``(source_path, parsed_json)`` pairs.
     """
-    # benchmarks[benchmark][model] = (acc, mde, flagged)
-    benchmarks: dict[str, dict[str, tuple[float, float | None, bool]]] = {}
+    # benchmarks[benchmark][model] = (acc, mde, flagged, missing_images)
+    benchmarks: dict[str, dict[str, tuple[float, float | None, bool, int]]] = {}
     model_order: list[str] = []
 
     for source, blob in eval_blobs:
@@ -122,7 +125,8 @@ def build_markdown(
             reproduces, _delta = check_published_reproduction(
                 benchmark=benchmark, model_id=model, actual_acc_center=acc
             )
-            row[model] = (acc, mde, not reproduces)
+            missing_images = int(result.get("n_missing_images", 0))
+            row[model] = (acc, mde, not reproduces, missing_images)
 
     # Header
     lines: list[str] = []
@@ -138,14 +142,19 @@ def build_markdown(
             if cell is None:
                 row_cells.append(_fmt_cell(None, None, flagged=False))
             else:
-                acc, mde, flagged = cell
-                row_cells.append(_fmt_cell(acc, mde, flagged=flagged))
+                acc, mde, flagged, missing_images = cell
+                row_cells.append(
+                    _fmt_cell(acc, mde, flagged=flagged, missing_images=missing_images)
+                )
         lines.append("| " + " | ".join(row_cells) + " |")
 
     lines.append("")
     lines.append(
         "Legend: cell = `Acc@center / MDE`. `!!` marks a cell that failed the "
-        "published-number reproduction check — see `reproduction_check.py`."
+        "published-number reproduction check — see `reproduction_check.py`. "
+        "`n/a` means the model gave no answer that could be read. "
+        "`(N without image)` counts samples left out of the score because their "
+        "image could not be found."
     )
     return "\n".join(lines) + "\n"
 
