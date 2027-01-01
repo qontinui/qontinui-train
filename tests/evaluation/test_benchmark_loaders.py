@@ -228,3 +228,33 @@ def test_screenspot_v2_load_with_mocked_hf(tmp_path: Path, monkeypatch):
     assert len(lines) == 1
     obj = json.loads(lines[0])
     assert "messages" in obj
+
+
+# ---------------------------------------------------------------------------
+# External-app splits, read from the local correction log
+# ---------------------------------------------------------------------------
+
+
+def test_external_app_skips_malformed_corrections(tmp_path: Path, monkeypatch):
+    from benchmarks.external_app import external_app_benchmarks
+
+    image = tmp_path / "shot.png"
+    Image.new("RGB", (200, 100)).save(image)
+    good = {
+        "image_path": str(image),
+        "prompt": "Save",
+        "corrected_bbox": {"x": 90, "y": 40, "w": 20, "h": 20},
+        "source": "builder",
+        "target_process": "app.exe",
+        "private": False,
+    }
+    entries = [good, {**good, "corrected_bbox": {"x": 1}}, {**good, "image_path": 5}]
+    lines = ["[1]", "{torn", *(json.dumps(entry) for entry in entries)]
+    (tmp_path / "corrections.jsonl").write_text("\n".join(lines), encoding="utf-8")
+    monkeypatch.setenv("QONTINUI_VGA_CORRECTIONS_DIR", str(tmp_path))
+
+    [(name, load)] = external_app_benchmarks().items()
+
+    assert name == "external_app_app.exe"
+    [line] = load(tmp_path / "cache").read_text(encoding="utf-8").splitlines()
+    assert json.loads(line)["messages"][1]["content"] == "<point>500 500</point>"

@@ -1,4 +1,4 @@
-"""Per-domain held-out test splits for the VGA external-app regression gate.
+"""Per-domain held-out test splits for external applications.
 
 See ``README.md`` in this directory for the high-level design. The public
 surface is:

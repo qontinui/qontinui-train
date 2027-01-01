@@ -22,6 +22,11 @@ pyyaml = "^6.0"
 # its optional [ml] extra, which this path dependency does not request; depending on
 # qontinui[ml] would pull in core's whole ML stack, so train declares it directly.
 ultralytics = "^8.4"
+# The shadow evaluation reads logged predictions from Postgres. The binary extra
+# bundles libpq, so no system library is needed.
+psycopg = {version = "^3.2", extras = ["binary"]}
+# Client for the OpenAI-compatible server (llama-swap) that the evaluations query.
+openai = "^2"
 qontinui = {path = "../qontinui", develop = true}
 qontinui-schemas = {path = "../qontinui-schemas", develop = true}
 

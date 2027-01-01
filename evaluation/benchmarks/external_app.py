@@ -24,19 +24,26 @@ from __future__ import annotations
 
 import json
 import logging
-import os
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
+try:
+    from qontinui_train.evaluation.external_app_splits.loader import (
+        load_per_domain_splits,
+        read_json_objects,
+        resolve_corrections_dir,
+    )
+except ImportError:
+    # Running from a checkout where the package isn't installed.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from qontinui_train.evaluation.external_app_splits.loader import (
+        load_per_domain_splits,
+        read_json_objects,
+        resolve_corrections_dir,
+    )
+
 logger = logging.getLogger(__name__)
-
-_DEFAULT_CORRECTIONS_DIR = Path("datasets/vga-corrections")
-_ENV_OVERRIDE = "QONTINUI_VGA_CORRECTIONS_DIR"
-
-
-def _resolve_corrections_dir() -> Path:
-    env = os.environ.get(_ENV_OVERRIDE)
-    return Path(env) if env else _DEFAULT_CORRECTIONS_DIR
 
 
 def _known_target_processes(corrections_dir: Path) -> list[str]:
@@ -49,20 +56,14 @@ def _known_target_processes(corrections_dir: Path) -> list[str]:
     if not jsonl.exists():
         return []
 
-    seen: set[str] = set()
-    with jsonl.open("r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                entry = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            tp = entry.get("target_process")
-            if isinstance(tp, str):
-                seen.add(tp)
-    return sorted(seen)
+    entries, _ = read_json_objects(jsonl)
+    return sorted(
+        {
+            entry["target_process"]
+            for entry in entries
+            if isinstance(entry.get("target_process"), str)
+        }
+    )
 
 
 def _make_loader(target_process: str) -> Callable[[Path], Path]:
@@ -73,27 +74,7 @@ def _make_loader(target_process: str) -> Callable[[Path], Path]:
     """
 
     def loader(cache_dir: Path) -> Path:
-        # Lazy-import to keep the heavy Pillow/PIL path off the module
-        # import graph (only needed when this particular benchmark is
-        # selected).
-        try:
-            from qontinui_train.evaluation.external_app_splits.loader import (
-                load_per_domain_splits,
-            )
-        except ImportError:
-            # When qontinui_train isn't importable (e.g. running
-            # ``evaluation/grounding_eval.py`` as a top-level script
-            # from a fresh checkout), fall back to the sibling
-            # directory import.
-            import sys
-
-            pkg_root = Path(__file__).resolve().parents[2]
-            sys.path.insert(0, str(pkg_root))
-            from qontinui_train.evaluation.external_app_splits.loader import (  # type: ignore[no-redef]
-                load_per_domain_splits,
-            )
-
-        corrections_dir = _resolve_corrections_dir()
+        corrections_dir = resolve_corrections_dir()
         per_domain = load_per_domain_splits(corrections_dir)
         samples = per_domain.get(target_process, [])
 
@@ -136,7 +117,7 @@ def external_app_benchmarks() -> dict[str, Callable[[Path], Path]]:
     populate ``BENCHMARK_LOADERS``. If the correction log is empty or
     missing, this returns an empty dict — no benchmarks are registered.
     """
-    corrections_dir = _resolve_corrections_dir()
+    corrections_dir = resolve_corrections_dir()
     mapping: dict[str, Callable[[Path], Path]] = {}
     for tp in _known_target_processes(corrections_dir):
         name = _safe_benchmark_filename(tp)
