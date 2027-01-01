@@ -96,3 +96,14 @@ def test_an_element_is_described_with_its_own_records_metadata(tmp_path):
         for sample in record_to_samples(record, tmp_path, random.Random(0))
     }
     assert texts == {"destructive Button labeled 'Delete'", "button labeled 'Email'"}
+
+
+def test_an_unlabeled_detector_box_makes_no_sample(tmp_path):
+    record = _record("shot", "click", "Save")
+    unlabeled = {"role": "interactive", "text": None, "bbox": [20, 20, 10, 10]}
+    record["elements"].append(unlabeled)
+    samples = record_to_samples(record, tmp_path, random.Random(0))
+    assert [
+        element_description(sample["messages"][0]["content"][1]["text"])
+        for sample in samples
+    ] == ["button labeled 'Save'"]
