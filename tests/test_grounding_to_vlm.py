@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 import json
+import random
 from typing import Any
 
-from qontinui_train.export.grounding_to_vlm import main
+from qontinui_train.export.grounding_to_vlm import (
+    main,
+    record_to_samples,
+    split_records,
+)
+from qontinui_train.vlm_sample import element_description
 
 
 def _element(text: str) -> dict[str, Any]:
@@ -46,3 +52,35 @@ def test_a_screenshot_is_in_one_split_with_each_element_once(tmp_path):
     assert sum(map(len, images)) == len(set().union(*images)) == 10
     # "Save" once and the five extras, for each of the ten screenshots.
     assert stats["train"] + stats["val"] + stats["test"] == 60
+
+
+def test_screens_that_look_alike_stay_in_one_split():
+    records = [
+        {**_record(f"s{i}-{j}", "click", "Save"), "phash": f"{i:016x}"}
+        for i in range(10)
+        for j in range(4)
+    ]
+    splits = split_records(records)
+    assert all(splits)
+    hashes = [{record["phash"] for record in split} for split in splits]
+    assert sum(map(len, hashes)) == 10
+
+
+def test_a_screen_from_the_static_gallery_is_only_in_test():
+    static = {**_record("shot0", "click", "Save"), "source": "static"}
+    records = [_record(f"shot{i}", "click", "Save") for i in range(10)]
+    train, val, test = split_records([*records, static])
+    assert "shot0" not in {record["image_hash"] for record in train + val}
+    assert sum(record["image_hash"] == "shot0" for record in test) == 2
+
+
+def test_an_element_is_described_with_its_own_records_metadata(tmp_path):
+    styled = _record("shot", "find", "Delete")
+    styled["metadata"] = {"component": "Button", "variant": "destructive"}
+    plain = _record("shot", "click", "Email")
+    texts = {
+        element_description(sample["messages"][0]["content"][1]["text"])
+        for record in (styled, plain)
+        for sample in record_to_samples(record, tmp_path, random.Random(0))
+    }
+    assert texts == {"destructive Button labeled 'Delete'", "button labeled 'Email'"}

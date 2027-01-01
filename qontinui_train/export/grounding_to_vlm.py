@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import itertools
 import json
 import logging
 import random
@@ -67,8 +68,12 @@ def record_to_samples(
     record: dict[str, Any],
     input_dir: Path,
     rng: random.Random,
+    seen: set[tuple[Any, ...]] | None = None,
 ) -> list[dict[str, Any]]:
     """Convert one GroundingRecord dict into zero or more VLM SFT samples.
+
+    A screenshot has one record per action, and each lists the same elements.
+    Pass one *seen* set for all records to get each of those elements once.
 
     Returns an empty list when the record has no elements or the image file
     cannot be resolved.
@@ -97,6 +102,11 @@ def record_to_samples(
             continue
 
         desc = build_description(element, metadata)
+        if seen is not None:
+            key = (image_uri, desc, tuple(bbox))
+            if key in seen:
+                continue
+            seen.add(key)
         prompt_text = _pick_prompt(desc, rng)
 
         x_c, y_c = _normalise_center(bbox, viewport_width, viewport_height)
@@ -149,6 +159,22 @@ def _is_pure_static(record: dict[str, Any]) -> bool:
     return record.get("source") == "static" and record.get("metadata") is None
 
 
+def _group_by_screen(records: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """Group the records whose screenshots are equal or have equal perceptual hashes."""
+    groups: list[list[dict[str, Any]]] = []
+    by_hash: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for record in records:
+        keys = [(k, record[k]) for k in ("image_hash", "phash") if record.get(k)]
+        group = next((by_hash[key] for key in keys if key in by_hash), None)
+        if group is None:
+            group = []
+            groups.append(group)
+        group.append(record)
+        for key in keys:
+            by_hash.setdefault(key, group)
+    return groups
+
+
 def split_records(
     records: list[dict[str, Any]],
     seed: int = 42,
@@ -159,7 +185,8 @@ def split_records(
 
     Pure-static records (source=="static" and no metadata) go exclusively to
     the test set.  The remainder is split 80/10/10 stratified by component
-    type.
+    type.  Records of the same or a look-alike screenshot stay together, so that
+    the test set holds no screen the model was trained on.
 
     Parameters
     ----------
@@ -178,33 +205,35 @@ def split_records(
     rng = random.Random(seed)
 
     pure_static: list[dict[str, Any]] = []
-    stratified: list[dict[str, Any]] = []
+    stratified: list[list[dict[str, Any]]] = []
 
-    for rec in records:
-        if _is_pure_static(rec):
-            pure_static.append(rec)
+    for group in _group_by_screen(records):
+        if any(_is_pure_static(rec) for rec in group):
+            pure_static.extend(group)
         else:
-            stratified.append(rec)
+            stratified.append(group)
 
     # Group by stratum
-    by_stratum: dict[str, list[dict[str, Any]]] = collections.defaultdict(list)
-    for rec in stratified:
-        by_stratum[_stratum_key(rec)].append(rec)
+    by_stratum: dict[str, list[list[dict[str, Any]]]] = collections.defaultdict(list)
+    for group in stratified:
+        by_stratum[_stratum_key(group[0])].append(group)
 
     train_out: list[dict[str, Any]] = []
     val_out: list[dict[str, Any]] = []
     test_out: list[dict[str, Any]] = list(pure_static)
 
-    for stratum_records in by_stratum.values():
-        shuffled = list(stratum_records)
+    for stratum_groups in by_stratum.values():
+        shuffled = list(stratum_groups)
         rng.shuffle(shuffled)
         n = len(shuffled)
         n_train = max(1, round(n * train_ratio)) if n >= 3 else n
         n_val = max(0, round(n * val_ratio)) if n >= 3 else 0
 
-        train_out.extend(shuffled[:n_train])
-        val_out.extend(shuffled[n_train : n_train + n_val])
-        test_out.extend(shuffled[n_train + n_val :])
+        train_out.extend(itertools.chain.from_iterable(shuffled[:n_train]))
+        val_out.extend(
+            itertools.chain.from_iterable(shuffled[n_train : n_train + n_val])
+        )
+        test_out.extend(itertools.chain.from_iterable(shuffled[n_train + n_val :]))
 
     # Shuffle final lists so strata are interleaved
     rng.shuffle(train_out)
@@ -252,29 +281,6 @@ def load_records(input_dir: Path) -> list[dict[str, Any]]:
     return records
 
 
-def merge_by_screenshot(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Return one record per screenshot, holding every element seen on it.
-
-    A screenshot has one record per action performed on it. Splitting those
-    records apart would put the same image and target in train and in test.
-    """
-    merged: list[dict[str, Any]] = []
-    by_image: dict[str, dict[str, Any]] = {}
-    for record in records:
-        image_hash = record.get("image_hash")
-        first = by_image.get(image_hash) if image_hash else None
-        if first is None:
-            first = {**record, "elements": list(record.get("elements", []))}
-            merged.append(first)
-            if image_hash:
-                by_image[image_hash] = first
-            continue
-        for element in record.get("elements", []):
-            if element not in first["elements"]:
-                first["elements"].append(element)
-    return merged
-
-
 def _write_samples(samples: list[dict[str, Any]], path: Path) -> None:
     """Write *samples* as JSONL to *path*."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -319,14 +325,14 @@ def convert(
         logger.warning("No records found in %s – nothing to do.", input_dir)
         return {"train": 0, "val": 0, "test": 0, "by_component": {}}
 
-    screens = merge_by_screenshot(records)
-    train_recs, val_recs, test_recs = split_records(screens, seed=seed)
+    train_recs, val_recs, test_recs = split_records(records, seed=seed)
 
     # Convert each split
     def _recs_to_samples(recs: list[dict[str, Any]]) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
+        seen: set[tuple[Any, ...]] = set()
         for rec in recs:
-            out.extend(record_to_samples(rec, input_dir, rng))
+            out.extend(record_to_samples(rec, input_dir, rng, seen))
         return out
 
     train_samples = _recs_to_samples(train_recs)
