@@ -252,6 +252,29 @@ def load_records(input_dir: Path) -> list[dict[str, Any]]:
     return records
 
 
+def merge_by_screenshot(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return one record per screenshot, holding every element seen on it.
+
+    A screenshot has one record per action performed on it. Splitting those
+    records apart would put the same image and target in train and in test.
+    """
+    merged: list[dict[str, Any]] = []
+    by_image: dict[str, dict[str, Any]] = {}
+    for record in records:
+        image_hash = record.get("image_hash")
+        first = by_image.get(image_hash) if image_hash else None
+        if first is None:
+            first = {**record, "elements": list(record.get("elements", []))}
+            merged.append(first)
+            if image_hash:
+                by_image[image_hash] = first
+            continue
+        for element in record.get("elements", []):
+            if element not in first["elements"]:
+                first["elements"].append(element)
+    return merged
+
+
 def _write_samples(samples: list[dict[str, Any]], path: Path) -> None:
     """Write *samples* as JSONL to *path*."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -296,7 +319,8 @@ def convert(
         logger.warning("No records found in %s – nothing to do.", input_dir)
         return {"train": 0, "val": 0, "test": 0, "by_component": {}}
 
-    train_recs, val_recs, test_recs = split_records(records, seed=seed)
+    screens = merge_by_screenshot(records)
+    train_recs, val_recs, test_recs = split_records(screens, seed=seed)
 
     # Convert each split
     def _recs_to_samples(recs: list[dict[str, Any]]) -> list[dict[str, Any]]:

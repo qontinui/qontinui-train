@@ -212,7 +212,8 @@ def test_every_producer_reads_as_its_own_scale(tmp_path):
 def test_element_description():
     assert element_description(THOUSAND_PROMPT) == "Save button"
     assert element_description(UNIT_PROMPT) == "the Save button"
-    assert element_description("Click on Save") == "Click on Save"
+    for other in ("Click on Save", "Where is the Save button"):
+        assert element_description(other) == other
 
 
 @pytest.mark.parametrize("text", ["Save", "Save changes?", "Where is the exit?"])

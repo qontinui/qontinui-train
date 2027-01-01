@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -56,12 +57,14 @@ def _lines(directory: Path) -> list[dict[str, Any]]:
 
 def test_a_find_and_a_click_on_one_screen_are_both_written(tmp_path):
     writer = GroundingJSONLWriter(tmp_path)
-    assert writer.write(_record(_action("find")), _png())
-    assert writer.write(_record(_action("click")), _png())
+    assert writer.write(_record(GroundingAction("find", BOX)), _png())
+    [image] = (tmp_path / "images").iterdir()
+    os.utime(image, (1, 1))
+    assert writer.write(_record(GroundingAction("click", BOX)), _png())
     find, click = _lines(tmp_path)
     assert (find["action"]["type"], click["action"]["type"]) == ("find", "click")
     assert find["image_path"] == click["image_path"]
-    assert len(list((tmp_path / "images").iterdir())) == 1
+    assert image.stat().st_mtime == 1, "the image file was written again"
 
 
 def test_the_same_click_is_written_once(tmp_path):
