@@ -75,7 +75,8 @@ def record_to_samples(
     A screenshot has one record per action, and each lists the same elements.
     Pass one *seen* set for all records to get each of those elements once.
 
-    Returns an empty list when the record has no elements or the image file
+    Returns an empty list when the record has no elements with a box and a name,
+    or the image file
     cannot be resolved.
     """
     elements: list[dict[str, Any]] = record.get("elements", [])
@@ -100,6 +101,11 @@ def record_to_samples(
         bbox = element.get("bbox")
         if not bbox or len(bbox) < 4:
             continue
+        # The runner's detector boxes have no label and only this placeholder
+        # role, so their prompts would name no element.
+        if not metadata and element.get("role") == "interactive":
+            if not element.get("text"):
+                continue
 
         desc = build_description(element, metadata)
         if seen is not None:
