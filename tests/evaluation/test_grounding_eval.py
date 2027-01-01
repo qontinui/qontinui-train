@@ -18,8 +18,12 @@ from qontinui_train.evaluation import shadow_eval
 from qontinui_train.evaluation.external_app_splits.loader import (
     load_per_domain_splits,
 )
-from qontinui_train.export.grounding_to_vlm import _PROMPT_TEMPLATES
-from qontinui_train.vlm_sample import element_description, point_scale
+from qontinui_train.export.grounding_to_vlm import PROMPT_TEMPLATES
+from qontinui_train.vlm_sample import (
+    build_description,
+    element_description,
+    point_scale,
+)
 
 THOUSAND_PROMPT = GROUND_PROMPT_TEMPLATE.format(description="Save button")
 UNIT_PROMPT = "Find and point to: the Save button"
@@ -201,13 +205,34 @@ def test_every_producer_reads_as_its_own_scale(tmp_path):
     assert point_scale(grounding_eval.parse_prompt_text(split.to_vlm_dict())) == 1000.0
     assert point_scale(THOUSAND_PROMPT) == 1000.0
     label = "a Slider labeled 'integers between 0 and 1000'"
-    for template in _PROMPT_TEMPLATES:
+    for template in PROMPT_TEMPLATES:
         assert point_scale(template.format(desc=label)) == 1.0
 
 
 def test_element_description():
     assert element_description(THOUSAND_PROMPT) == "Save button"
-    assert element_description(UNIT_PROMPT) == UNIT_PROMPT
+    assert element_description(UNIT_PROMPT) == "the Save button"
+    assert element_description("Click on Save") == "Click on Save"
+
+
+@pytest.mark.parametrize("text", ["Save", "Save changes?", "Where is the exit?"])
+def test_every_exporter_prompt_gives_back_its_description(text):
+    description = build_description({"role": "button", "text": text}, None)
+    assert description == f"button labeled '{text}'"
+    for template in PROMPT_TEMPLATES:
+        prompt = template.format(desc=description)
+        assert element_description(prompt) == description
+    for bare in ("button", "is this on?"):
+        for template in PROMPT_TEMPLATES:
+            assert element_description(template.format(desc=bare)) == bare
+
+
+def test_a_corrections_prompt_gives_back_its_description(tmp_path):
+    image = _write_image(tmp_path / "shot.png")
+    [split] = load_per_domain_splits(_write_corrections(tmp_path, image))["app"]
+    prompt = grounding_eval.parse_prompt_text(split.to_vlm_dict())
+    assert "Element: " in prompt
+    assert element_description(prompt) == prompt.split("Element: ", 1)[1]
 
 
 # --- image paths -------------------------------------------------------------

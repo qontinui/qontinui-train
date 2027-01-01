@@ -27,64 +27,14 @@ import random
 from pathlib import Path
 from typing import Any
 
+from qontinui_train.vlm_sample import PROMPT_TEMPLATES, build_description
+
 logger = logging.getLogger(__name__)
-
-# ---------------------------------------------------------------------------
-# Prompt templates
-# ---------------------------------------------------------------------------
-
-_PROMPT_TEMPLATES = [
-    "In the screenshot, find the element: {desc}",
-    "Locate the following UI element: {desc}",
-    "Find and point to: {desc}",
-    "Where is the {desc}?",
-    "Point to the {desc} in this screenshot.",
-]
-
-
-# ---------------------------------------------------------------------------
-# Description generation
-# ---------------------------------------------------------------------------
-
-
-def _build_description(element: dict[str, Any], metadata: dict[str, Any] | None) -> str:
-    """Return a natural-language description of *element*.
-
-    When *metadata* is available the description uses component-level
-    vocabulary (component, variant, state).  Otherwise it falls back to the
-    element's semantic role and text label.
-    """
-    text: str | None = element.get("text") or None
-
-    if metadata:
-        component: str = metadata.get("component") or element.get("role", "element")
-        variant: str | None = metadata.get("variant")
-        state: str | None = metadata.get("state")
-
-        # Build adjective phrase: "disabled destructive"
-        adjectives: list[str] = []
-        if state:
-            adjectives.append(state)
-        if variant:
-            adjectives.append(variant)
-
-        adj_str = " ".join(adjectives)
-        base = f"{adj_str} {component}".strip() if adj_str else component
-
-        if text:
-            return f"{base} labeled '{text}'"
-        return base
-
-    # No metadata — plain role / text
-    role: str = element.get("role", "element")
-    if text:
-        return f"{role} labeled '{text}'"
-    return role
 
 
 def _pick_prompt(desc: str, rng: random.Random) -> str:
     """Pick a random instruction prefix and fill in *desc*."""
-    template = rng.choice(_PROMPT_TEMPLATES)
+    template = rng.choice(PROMPT_TEMPLATES)
     return template.format(desc=desc)
 
 
@@ -146,7 +96,7 @@ def record_to_samples(
         if not bbox or len(bbox) < 4:
             continue
 
-        desc = _build_description(element, metadata)
+        desc = build_description(element, metadata)
         prompt_text = _pick_prompt(desc, rng)
 
         x_c, y_c = _normalise_center(bbox, viewport_width, viewport_height)

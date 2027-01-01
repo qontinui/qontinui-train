@@ -9,8 +9,9 @@ two sources:
   (source="dynamic", action describes the performed GUI action).
 
 Both sources write to the same ``grounding.jsonl`` file via
-:class:`GroundingJSONLWriter`, which handles SHA256 exact dedup and optional
-perceptual-hash near-dedup.
+:class:`GroundingJSONLWriter`. It keeps one record per screenshot (SHA256 exact
+dedup and optional perceptual-hash near-dedup), except that each distinct action
+on a screenshot gets its own record.
 
 The grounding schema is intentionally different from the existing
 ``manifest.jsonl`` used by :class:`TrainingDataExporter`: it inlines element
@@ -26,7 +27,7 @@ import json
 import logging
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from PIL import Image
 
@@ -78,6 +79,10 @@ class GroundingAction:
 
     target_bbox: tuple[int, int, int, int] | None = None
     """Bounding box around the action target, if known."""
+
+    target_description: str | None = None
+    """What the action was aimed at, in the words the GRPO training data uses for
+    that element (see ``qontinui_train.vlm_sample.build_description``)."""
 
     typed_text: str | None = None
     """Text that was typed (for ``"type"`` actions)."""
@@ -135,6 +140,18 @@ def _strip_none(d: dict) -> dict:
     return {k: v for k, v in d.items() if v is not None}
 
 
+def _action_key(image_hash: str | None, action: dict[str, Any]) -> tuple[Any, ...]:
+    """Return what makes one action on one screenshot distinct from another."""
+    bbox = action.get("target_bbox")
+    return (
+        image_hash,
+        action.get("type"),
+        tuple(bbox) if bbox is not None else None,
+        action.get("target_description"),
+        action.get("success"),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Writer
 # ---------------------------------------------------------------------------
@@ -157,6 +174,7 @@ class GroundingJSONLWriter:
         # Dedup sets
         self._seen_hashes: set[str] = set()
         self._seen_phashes: set[str] = set()
+        self._seen_actions: set[tuple[Any, ...]] = set()
 
         # Bootstrap directories
         self.output_dir.mkdir(parents=True, exist_ok=True)
@@ -165,6 +183,7 @@ class GroundingJSONLWriter:
         # Load existing image hashes (same pattern as TrainingDataExporter)
         for img_path in self.images_dir.glob("*.png"):
             self._seen_hashes.add(img_path.stem)
+        self._load_seen_actions()
 
     # ------------------------------------------------------------------
     # Public API
@@ -176,6 +195,11 @@ class GroundingJSONLWriter:
         image_bytes: bytes | None = None,
     ) -> bool:
         """Write one grounding record.
+
+        A record without an action is dropped when its screenshot, or one that
+        looks almost the same, was written before. A record with an action is
+        dropped only when the same action on the same screenshot was written
+        before: several actions share a screen, and a click often follows a find.
 
         Parameters
         ----------
@@ -192,31 +216,39 @@ class GroundingJSONLWriter:
             ``True`` if the record was written, ``False`` if it was
             deduplicated away.
         """
-        if image_bytes is not None:
-            sha_hash = self._sha256(image_bytes)
+        image_hash = (
+            self._sha256(image_bytes) if image_bytes is not None else record.image_hash
+        )
+        action_key = None
+        if record.action is not None:
+            action_key = _action_key(image_hash, asdict(record.action))
+            if action_key in self._seen_actions:
+                logger.debug("Action dedup: %s already seen", action_key)
+                return False
 
+        if image_bytes is not None:
             # Exact dedup
-            if sha_hash in self._seen_hashes:
-                logger.debug("Exact dedup: %s already seen", sha_hash)
+            if action_key is None and image_hash in self._seen_hashes:
+                logger.debug("Exact dedup: %s already seen", image_hash)
                 return False
 
             # Perceptual near-dedup (optional)
             phash_hex = self._compute_phash(image_bytes)
-            if phash_hex and self._is_phash_duplicate(phash_hex):
+            if action_key is None and phash_hex and self._is_phash_duplicate(phash_hex):
                 logger.debug("Perceptual dedup: phash %s too close", phash_hex)
                 return False
 
             # Persist image
-            image_rel = f"images/{sha_hash}.png"
+            image_rel = f"images/{image_hash}.png"
             image_abs = self.output_dir / image_rel
             if not image_abs.exists():
                 image_abs.write_bytes(image_bytes)
 
-            self._seen_hashes.add(sha_hash)
+            self._seen_hashes.add(image_hash)
             if phash_hex:
                 self._seen_phashes.add(phash_hex)
 
-            record.image_hash = sha_hash
+            record.image_hash = image_hash
             record.image_path = image_rel
             record.phash = phash_hex
 
@@ -227,8 +259,25 @@ class GroundingJSONLWriter:
         line = json.dumps(record.to_dict(), separators=(",", ":"))
         with open(self.grounding_path, "a", encoding="utf-8") as f:
             f.write(line + "\n")
+        if action_key is not None:
+            self._seen_actions.add(action_key)
 
         return True
+
+    def _load_seen_actions(self) -> None:
+        """Read the actions already in ``grounding.jsonl`` and its rotations."""
+        for path in self.output_dir.glob("grounding.*jsonl"):
+            with open(path, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    try:
+                        record = json.loads(line)
+                        action = record.get("action")
+                        if action is not None:
+                            self._seen_actions.add(
+                                _action_key(record.get("image_hash"), action)
+                            )
+                    except (ValueError, TypeError, AttributeError):
+                        logger.warning("Skipping an unreadable record in %s", path.name)
 
     # ------------------------------------------------------------------
     # Hashing helpers
