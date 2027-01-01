@@ -66,6 +66,19 @@ def test_screens_that_look_alike_stay_in_one_split():
     assert sum(map(len, hashes)) == 10
 
 
+def test_a_record_without_a_perceptual_hash_borrows_it_from_its_screenshot():
+    records = []
+    for i in range(10):
+        phash = f"{i:016x}"
+        records += [
+            _record(f"x{i}", "find", "Save"),
+            {**_record(f"y{i}", "click", "Save"), "phash": phash},
+            {**_record(f"x{i}", "click", "Save"), "phash": phash},
+        ]
+    screens = [{r["image_hash"][1:] for r in split} for split in split_records(records)]
+    assert sum(map(len, screens)) == 10
+
+
 def test_a_screen_from_the_static_gallery_is_only_in_test():
     static = {**_record("shot0", "click", "Save"), "source": "static"}
     records = [_record(f"shot{i}", "click", "Save") for i in range(10)]

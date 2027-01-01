@@ -163,8 +163,12 @@ def _group_by_screen(records: list[dict[str, Any]]) -> list[list[dict[str, Any]]
     """Group the records whose screenshots are equal or have equal perceptual hashes."""
     groups: list[list[dict[str, Any]]] = []
     by_hash: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    # Records written without the optional imagehash package have no phash.
+    phashes = {r.get("image_hash"): r["phash"] for r in records if r.get("phash")}
     for record in records:
-        keys = [(k, record[k]) for k in ("image_hash", "phash") if record.get(k)]
+        image_hash = record.get("image_hash")
+        phash = record.get("phash") or phashes.get(image_hash)
+        keys = [(k, v) for k, v in (("image", image_hash), ("phash", phash)) if v]
         group = next((by_hash[key] for key in keys if key in by_hash), None)
         if group is None:
             group = []
