@@ -7,7 +7,7 @@ import random
 from typing import Any
 
 from qontinui_train.export.grounding_to_vlm import (
-    main,
+    convert,
     record_to_samples,
     split_records,
 )
@@ -39,8 +39,7 @@ def test_a_screenshot_is_in_one_split_with_each_element_once(tmp_path):
     (tmp_path / "grounding.jsonl").write_text(
         "".join(json.dumps(r) + "\n" for r in records), encoding="utf-8"
     )
-    main(["--input-dir", str(tmp_path), "--output-dir", str(tmp_path / "out")])
-    stats = json.loads((tmp_path / "out" / "split_stats.json").read_text())
+    stats = convert(tmp_path, tmp_path / "out")
     assert stats["total_records"] == 50
     images = []
     for split in ("train", "val", "test"):
