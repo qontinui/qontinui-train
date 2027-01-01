@@ -11,6 +11,9 @@ GUI action executed during a workflow:
   immediately before and after each action.
 - **Action metadata**: action type (click, type, scroll, etc.), target
   coordinates, typed text, timestamps, and success/failure status.
+- **Target descriptions** (`target_description`), when the logger provides one:
+  text naming the element the action was aimed at, such as its label or name.
+  This text is stored readably in `grounding.jsonl`.
 - **Element bounding boxes** detected by OmniParser (if enabled via
   `QONTINUI_OMNIPARSER_ENABLED=true`), including interactability labels.
 - **World State Verifier verdicts** (if the WSM service is reachable),
