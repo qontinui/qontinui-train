@@ -64,6 +64,10 @@ experiments/outputs/
 .benchmark-cache/
 eval_results/
 evaluation/benchmarks/internal/test.jsonl
+# The grounding capture scripts' default folders and their exports
+/dataset/
+/dataset-isolated/
+/dataset-real/
 
 # Logs and tracking
 logs/
