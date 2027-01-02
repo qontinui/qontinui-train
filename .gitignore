@@ -63,6 +63,7 @@ experiments/outputs/
 # grounding_eval.py's default cache and output directories
 .benchmark-cache/
 eval_results/
+evaluation/benchmarks/internal/test.jsonl
 
 # Logs and tracking
 logs/
