@@ -50,20 +50,25 @@ it as a plain path; it is resolved from the working directory.
 ## Populating the benchmark
 
 The canonical internal benchmark is a reserved slice of the synthetic grounding
-pipeline's held-out `vlm_test.jsonl` (see
-`proj_grounding_capture_pipeline.md` — the test set is pure-static records
-only). To populate:
+pipeline's held-out `vlm_test.jsonl`. That split holds every pure-static record
+(`source` is `static` and there is no `metadata`), every screen that looks like
+one of them, and about 10 % of the remaining screens. To populate:
 
-1. Run the capture → VLM-format pipeline per
-   `qontinui-train/docs/grounding_capture.md`
-2. Copy `dataset/vlm_sft/vlm_test.jsonl` to this directory as `test.jsonl`
-3. Copy the referenced screenshot tree so the `file:///` URIs resolve
+1. Capture screenshots with the `capture_grounding_*.py` scripts in
+   `qontinui-runner/python-bridge/scripts/`. Each writes `grounding.jsonl` and
+   `images/` to its output directory.
+2. Export that directory:
 
-A `make benchmark-internal` target is planned but not yet wired —
-until then, copy manually.
+   ```bash
+   python -m qontinui_train.export.grounding_to_vlm \
+       --input-dir dataset/ --output-dir dataset/vlm_sft/
+   ```
+
+3. Copy `dataset/vlm_sft/vlm_test.jsonl` to this directory as `test.jsonl`.
+4. Keep the screenshots where the export found them, or copy them to the same
+   absolute paths on the evaluating machine: the `file:///` URIs name them.
 
 ## Why this file isn't checked in
 
 The test JSONL references ~MB-scale PNG screenshots. Keeping them out of git
-avoids repo bloat; CI fetches them via the grounding-pipeline artifact store
-before running eval.
+avoids repo bloat.
