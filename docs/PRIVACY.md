@@ -22,21 +22,41 @@ GUI action executed during a workflow:
 All data is written to `grounding.jsonl` and the `images/` directory inside
 the configured `QONTINUI_EXPORT_DIR`.
 
-### Static capture pipeline (`capture-grounding-data.ts`)
+### Synthetic capture scripts (`capture_grounding_*.py`)
 
-When the Playwright capture script is run manually:
+These are in `qontinui-runner/python-bridge/scripts/` and run only by hand,
+against a qontinui-web server. Each writes screenshots, element bounding boxes
+and element text to `grounding.jsonl` and `images/`.
 
-- **Screenshots** of the qontinui-web application are captured at multiple
-  viewport sizes.
-- **Element bounding boxes** extracted via DOM introspection
-  (`getBoundingClientRect`) are stored alongside each screenshot.
+- `capture_grounding_static.py` screenshots the **whole primary monitor**, not
+  only the browser, so whatever else is visible there is captured too. It reads
+  the elements and their labels from UI Bridge.
+- `capture_grounding_isolated.py` renders single components. In its default
+  `host` mode it saves the page's own render and screenshots the whole monitor
+  when that render does not arrive. With `--mode direct` it always screenshots
+  the monitor. `--monitor`, or the `QONTINUI_CAPTURE_MONITOR` environment
+  variable, picks which (default: the primary; `0` is all of them).
+- `capture_grounding_real.py` renders the routes given by `--routes` and stores
+  the text of their elements, **including values typed into inputs** other
+  than password fields. A secret typed into any other field, and any account or
+  user data a route shows, ends up in the dataset. Each record also keeps the
+  route's full URL, query string included.
 
-This captures only the qontinui-web UI itself — no user data is involved.
+The scripts write to `--output-dir`. Its default is `dataset`,
+`dataset-isolated` or `dataset-real` in the current directory; the static and
+isolated scripts take `QONTINUI_EXPORT_DIR` instead when it is set.
+
+The real script, and the isolated script in `host` mode, send their captures to
+whichever web server the browser tab is on, also when that is another machine.
+The server holds recent ones in memory until they are evicted or it restarts.
+Its capture routes have no authentication and are off in production builds, so
+anyone who can reach a development server can read them.
 
 ### Existing training data export (`QONTINUI_EXPORT_TRAINING_DATA=true`)
 
 The pre-existing training export system captures screenshots and action
-records during automation runs. See `TRAINING_DATA_SYSTEM.md` for details.
+records during automation runs. See
+`qontinui-devtools/state-detection/TRAINING_DATA_SYSTEM.md` for details.
 
 ## What is NOT done
 
@@ -46,6 +66,8 @@ records during automation runs. See `TRAINING_DATA_SYSTEM.md` for details.
   configures a remote export target.
 - No attempt is made to detect or mask sensitive content (passwords, PII,
   financial data, etc.) visible on screen.
+  The one exception: `capture_grounding_real.py` captures leave out the values
+  of password fields.
 
 Pseudonymisation is intentionally omitted — it provides false comfort and is
 out of scope for this data pipeline.
@@ -58,7 +80,7 @@ All data collection mechanisms are strictly opt-in:
 |---|---|
 | Trajectory logging | `QONTINUI_TRAJECTORY_LOGGER=on` |
 | WSM success labelling (inside trajectory logging) | `QONTINUI_WSM_ENABLED=1` (default when trajectory logging is on) |
-| Static capture | Manual run of `capture-grounding-data.ts` |
+| Synthetic capture | Manual run of a `capture_grounding_*.py` script |
 | Training data export | `QONTINUI_EXPORT_TRAINING_DATA=true` |
 
 `QONTINUI_WSM_ENABLED` can be set to `0`/`false`/`off`/`no` to skip the
@@ -70,9 +92,9 @@ not disable trajectory logging itself — only the source of the
 
 ## Data storage
 
-All collected data is stored locally in the directory specified by
-`QONTINUI_EXPORT_DIR` (or the run directory if not set). Users are
-responsible for:
+Trajectory logging stores its data locally in the directory specified by
+`QONTINUI_EXPORT_DIR` (or the run directory if not set). For the capture
+scripts, see above. Users are responsible for:
 
 - Managing filesystem permissions on the export directory.
 - Reviewing captured screenshots before sharing or uploading datasets.
