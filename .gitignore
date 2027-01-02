@@ -54,6 +54,8 @@ models/**/*.trt
 *.weights
 *.caffemodel
 *.ckpt
+# Pretrained YOLO weights that button_yolo.py downloads into the current directory
+/yolov[58]*.pt
 
 # Training outputs
 training/outputs/
@@ -68,6 +70,8 @@ evaluation/benchmarks/internal/test.jsonl
 /dataset/
 /dataset-isolated/
 /dataset-real/
+# The default folders of the dataset generator, labeler and VGA logs
+/datasets/
 
 # Logs and tracking
 logs/
