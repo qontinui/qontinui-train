@@ -14,7 +14,7 @@ pyyaml>=6.0
 
 # ONNX export (optional, for production deployment)
 # onnx>=1.14.0
-# onnx-simplifier>=0.4.0
+# onnxslim>=0.1.82
 # onnxruntime>=1.14.0
 
 # Additional utilities

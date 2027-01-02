@@ -24,6 +24,11 @@ pyyaml = "^6.0"
 # its optional [ml] extra, which this path dependency does not request; depending on
 # qontinui[ml] would pull in core's whole ML stack, so train declares it directly.
 ultralytics = "^8.4"
+# ButtonYOLO.export_onnx. Left undeclared, ultralytics tries to pip-install these
+# in the middle of an export.
+onnx = "^1.16"
+onnxruntime = "^1.20"
+onnxslim = ">=0.1.82"
 # The shadow evaluation reads logged predictions from Postgres. The binary extra
 # bundles libpq, so no system library is needed.
 psycopg = {version = "^3.2", extras = ["binary"]}

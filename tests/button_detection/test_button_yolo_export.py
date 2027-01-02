@@ -5,6 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import onnx
+import torch
+
 from qontinui_train.button_detection.models.button_yolo import ButtonYOLO
 
 
@@ -31,3 +34,16 @@ def test_yolov8_export_writes_output_path(tmp_path: Path) -> None:
     assert returned == str(output)
     assert output.read_bytes() == b"onnx"
     assert not detector.model.exported.exists()
+
+
+def test_yolov5_export_writes_a_loadable_model(tmp_path: Path) -> None:
+    detector = ButtonYOLO.__new__(ButtonYOLO)
+    detector.model_type = "yolov5"
+    detector.device = "cpu"
+    detector.model = torch.nn.Conv2d(3, 8, 1)
+    output = tmp_path / "buttons.onnx"
+
+    returned = detector.export_onnx(str(output), img_size=32)
+
+    assert returned == str(output)
+    onnx.checker.check_model(onnx.load(output))

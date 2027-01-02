@@ -310,7 +310,7 @@ class ButtonYOLO:
         """Export YOLOv5 to ONNX"""
         try:
             import onnx
-            from onnxsim import simplify as onnx_simplify
+            import onnxslim
 
             # Create dummy input
             dummy_input = torch.randn(1, 3, img_size, img_size).to(self.device)
@@ -324,20 +324,22 @@ class ButtonYOLO:
                 input_names=["images"],
                 output_names=["output"],
                 dynamic_axes=None,
+                # The dynamo exporter would also need onnxscript
+                dynamo=False,
             )
 
             # Simplify if requested
             if simplify:
                 onnx_model = onnx.load(output_path)
-                onnx_model, check = onnx_simplify(onnx_model)
+                onnx_model = onnxslim.slim(onnx_model)
                 onnx.save(onnx_model, output_path)
 
             return output_path
 
         except ImportError as err:
             raise ImportError(
-                "onnx and onnx-simplifier required for export. "
-                "Install with: pip install onnx onnx-simplifier"
+                "onnx and onnxslim required for export. "
+                f"Install with: poetry install ({err})"
             ) from err
 
     def save(self, path: str) -> None:
