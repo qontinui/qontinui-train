@@ -60,6 +60,9 @@ training/outputs/
 training/checkpoints/
 evaluation/results/
 experiments/outputs/
+# grounding_eval.py's default cache and output directories
+.benchmark-cache/
+eval_results/
 
 # Logs and tracking
 logs/

@@ -744,11 +744,9 @@ def main(argv: list[str] | None = None) -> None:
         if args.benchmark is not None:
             logger.error(
                 "Benchmark '%s' points to %s which does not exist. "
-                "Run `make benchmark-%s` or drop test.jsonl at that path. "
-                "See %s/README.md for the expected JSONL format.",
+                "See %s/README.md for how to create it.",
                 args.benchmark,
                 test_jsonl,
-                args.benchmark,
                 test_jsonl.parent,
             )
         else:
