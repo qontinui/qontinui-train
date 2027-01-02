@@ -21,6 +21,9 @@ Each loader (except `internal`) lives in its own module here and exposes a
    `grounding_to_vlm.py`'s output, persists images under
    `<cache_dir>/<name>/images/`, and writes the jsonl.
 
+The HF loaders need the `datasets` package, which `qontinui-train` does not
+declare as a dependency: `pip install datasets`.
+
 ## Cache layout
 
 ```

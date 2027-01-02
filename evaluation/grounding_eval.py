@@ -691,16 +691,6 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Acc@center tolerance, as a fraction of a screen side",
     )
     parser.add_argument(
-        "--grounding-dir",
-        default=None,
-        type=Path,
-        metavar="DIR",
-        help=(
-            "Optional: directory containing grounding.jsonl for bbox lookup. "
-            "Not yet used in the current tolerance-based Acc@center mode."
-        ),
-    )
-    parser.add_argument(
         "--log-level",
         default="INFO",
         choices=["DEBUG", "INFO", "WARNING", "ERROR"],
