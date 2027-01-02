@@ -5,6 +5,8 @@ Fine-tuned YOLOv8 or YOLOv5 for button detection and classification.
 Supports multi-class detection and ONNX export for fast inference.
 """
 
+import shutil
+from pathlib import Path
 from typing import Any
 
 import torch
@@ -294,11 +296,13 @@ class ButtonYOLO:
         self, output_path: str, img_size: int, simplify: bool
     ) -> str:
         """Export YOLOv8 to ONNX"""
-        self.model.export(
+        exported = self.model.export(
             format="onnx", imgsz=img_size, simplify=simplify, dynamic=False
         )
-        # YOLOv8 saves with .onnx extension automatically
-        return output_path
+        # ultralytics picks its own export path, so move the file
+        Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+        # move() returns the real destination, even if output_path is a directory
+        return str(shutil.move(exported, output_path))
 
     def _export_yolov5_onnx(
         self, output_path: str, img_size: int, simplify: bool
