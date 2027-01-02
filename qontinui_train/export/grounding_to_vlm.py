@@ -75,7 +75,7 @@ def _described_elements(record: dict[str, Any]) -> Iterator[tuple[str, str, str]
     viewport_height: int = record.get("viewport_height", 1)
     metadata: dict[str, Any] | None = record.get("metadata")
 
-    for element in record.get("elements", []):
+    for element in record.get("elements") or []:
         bbox = element.get("bbox")
         if not bbox or len(bbox) < 4:
             continue

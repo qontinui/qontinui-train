@@ -187,3 +187,8 @@ def test_the_export_leaves_out_and_counts_same_labeled_buttons(tmp_path, capsys)
 def test_an_export_without_records_skips_nothing(tmp_path):
     (tmp_path / "grounding.jsonl").write_text("", encoding="utf-8")
     assert convert(tmp_path, tmp_path / "out")["skipped_ambiguous"] == 0
+
+
+def test_a_record_with_null_elements_makes_no_sample(tmp_path):
+    record = {**_record("shot", "click"), "elements": None}
+    assert record_to_samples(record, tmp_path, random.Random(0)) == []
