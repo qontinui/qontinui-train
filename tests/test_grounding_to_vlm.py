@@ -8,6 +8,7 @@ from typing import Any
 
 from qontinui_train.export.grounding_to_vlm import (
     convert,
+    main,
     record_to_samples,
     split_records,
 )
@@ -107,3 +108,82 @@ def test_an_unlabeled_detector_box_makes_no_sample(tmp_path):
         element_description(sample["messages"][0]["content"][1]["text"])
         for sample in samples
     ] == ["button labeled 'Save'"]
+
+
+def _at(x: int, text: str | None = None, role: str = "button") -> dict[str, Any]:
+    return {"role": role, "text": text, "bbox": [x, 0, 10, 10]}
+
+
+def _descriptions(samples: list[dict[str, Any]]) -> list[str | None]:
+    return [
+        element_description(sample["messages"][0]["content"][1]["text"])
+        for sample in samples
+    ]
+
+
+def _convert(tmp_path, *records: dict[str, Any]):
+    """Export *records*; return the returned stats, the file's and the samples."""
+    (tmp_path / "grounding.jsonl").write_text(
+        "".join(json.dumps(r) + "\n" for r in records), encoding="utf-8"
+    )
+    stats = convert(tmp_path, tmp_path / "out")
+    written = json.loads((tmp_path / "out" / "split_stats.json").read_text())
+    samples = [
+        json.loads(line)
+        for split in ("train", "val", "test")
+        for line in (tmp_path / "out" / f"vlm_{split}.jsonl").read_text().splitlines()
+    ]
+    return stats, written, samples
+
+
+def test_elements_with_one_description_make_no_sample(tmp_path):
+    record = _record("shot", "click")
+    record["elements"] = [_at(0, "Delete"), _at(50, "Delete"), _at(80, "Save")]
+    samples = record_to_samples(record, tmp_path, random.Random(0))
+    assert _descriptions(samples) == ["button labeled 'Save'"]
+
+
+def test_an_unlabeled_element_beside_a_labeled_one_makes_no_sample(tmp_path):
+    record = _record("shot", "click")
+    record["elements"] = [_at(0), _at(50, "Save"), _at(80, role="link")]
+    samples = record_to_samples(record, tmp_path, random.Random(0))
+    assert _descriptions(samples) == ["button labeled 'Save'", "link"]
+
+
+def test_an_element_listed_twice_makes_one_sample(tmp_path):
+    record = _record("shot", "click", "Save", "Save")
+    samples = record_to_samples(record, tmp_path, random.Random(0))
+    assert _descriptions(samples) == ["button labeled 'Save'"]
+
+
+def test_records_that_place_one_description_differently_make_no_sample(tmp_path):
+    first, second = _record("shot", "find"), _record("shot", "click")
+    first["elements"] = [_at(0, "Delete"), _at(80, "Save")]
+    second["elements"] = [_at(50, "Delete"), _at(80, "Save")]
+    other = _record("other", "click", "Delete")
+    stats, written, samples = _convert(tmp_path, first, second, other)
+    assert sorted(
+        (sample["messages"][0]["content"][0]["image"].rsplit("/", 1)[1], description)
+        for sample, description in zip(samples, _descriptions(samples), strict=True)
+    ) == [
+        ("other.png", "button labeled 'Delete'"),
+        ("shot.png", "button labeled 'Save'"),
+    ]
+    assert stats["skipped_ambiguous"] == written["skipped_ambiguous"] == 2
+
+
+def test_the_export_leaves_out_and_counts_same_labeled_buttons(tmp_path, capsys):
+    record = _record("shot", "click")
+    record["elements"] = [_at(0, "Delete"), _at(50, "Delete")]
+    (tmp_path / "grounding.jsonl").write_text(json.dumps(record), encoding="utf-8")
+    main(["--input-dir", str(tmp_path), "--output-dir", str(tmp_path / "out")])
+    for split in ("train", "val", "test"):
+        assert (tmp_path / "out" / f"vlm_{split}.jsonl").read_text() == ""
+    written = json.loads((tmp_path / "out" / "split_stats.json").read_text())
+    assert written["skipped_ambiguous"] == 2
+    assert "skipped as ambiguous: 2" in capsys.readouterr().out
+
+
+def test_an_export_without_records_skips_nothing(tmp_path):
+    (tmp_path / "grounding.jsonl").write_text("", encoding="utf-8")
+    assert convert(tmp_path, tmp_path / "out")["skipped_ambiguous"] == 0

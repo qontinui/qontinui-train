@@ -14,7 +14,8 @@ Output files written to ``output-dir``:
 - ``vlm_train.jsonl``   – 80 % training split
 - ``vlm_val.jsonl``     – 10 % validation split
 - ``vlm_test.jsonl``    – 10 % test split (+ all pure-static records)
-- ``split_stats.json``  – counts per split and per component type
+- ``split_stats.json``  – counts per split and per component type, and how many
+  elements were left out because their instruction also fits another element
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ import itertools
 import json
 import logging
 import random
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -64,39 +66,16 @@ def _normalise_center(
 # ---------------------------------------------------------------------------
 
 
-def record_to_samples(
-    record: dict[str, Any],
-    input_dir: Path,
-    rng: random.Random,
-    seen: set[tuple[Any, ...]] | None = None,
-) -> list[dict[str, Any]]:
-    """Convert one GroundingRecord dict into zero or more VLM SFT samples.
+def _described_elements(record: dict[str, Any]) -> Iterator[tuple[str, str, str]]:
+    """Yield each usable element's description, the same without its label, and answer.
 
-    A screenshot has one record per action, and each lists the same elements.
-    Pass one *seen* set for all records to get each of those elements once.
-
-    Returns an empty list when the image file cannot be resolved or the record
-    has no element to make a sample of.
+    The answer is the element's centre as the assistant turn gives it.
     """
-    elements: list[dict[str, Any]] = record.get("elements", [])
-    if not elements:
-        return []
-
-    image_path_rel: str = record.get("image_path", "")
-    if not image_path_rel:
-        return []
-
-    # Resolve to absolute path
-    image_abs = (input_dir / image_path_rel).resolve()
-    image_uri = image_abs.as_uri()  # file:///...
-
     viewport_width: int = record.get("viewport_width", 1)
     viewport_height: int = record.get("viewport_height", 1)
     metadata: dict[str, Any] | None = record.get("metadata")
 
-    samples: list[dict[str, Any]] = []
-
-    for element in elements:
+    for element in record.get("elements", []):
         bbox = element.get("bbox")
         if not bbox or len(bbox) < 4:
             continue
@@ -106,18 +85,76 @@ def record_to_samples(
             if not element.get("text"):
                 continue
 
-        desc = build_description(element, metadata)
-        if seen is not None:
-            key = (image_uri, desc, tuple(bbox))
-            if key in seen:
-                continue
-            seen.add(key)
-        prompt_text = _pick_prompt(desc, rng)
-
         x_c, y_c = _normalise_center(bbox, viewport_width, viewport_height)
         # Clamp to [0, 1] in case of rounding edge cases
         x_c = max(0.0, min(1.0, x_c))
         y_c = max(0.0, min(1.0, y_c))
+        yield (
+            build_description(element, metadata),
+            build_description({**element, "text": None}, metadata),
+            f"<point>{x_c:.2f} {y_c:.2f}</point>",
+        )
+
+
+def ambiguous_elements(records: Iterable[dict[str, Any]]) -> set[tuple[str, str, str]]:
+    """Return the (image_path, description, answer) of elements no prompt can name.
+
+    A description is ambiguous when it fits elements of one screenshot that have
+    different answers. An unlabelled element's description also fits a labelled
+    element that is otherwise described the same: "button" fits every button.
+    """
+    found: set[tuple[str, str, str]] = set()
+    answers: dict[tuple[str, str], set[str]] = collections.defaultdict(set)
+    for record in records:
+        image_path = record.get("image_path", "")
+        if not image_path:
+            continue
+        for desc, unlabelled_desc, answer in _described_elements(record):
+            found.add((image_path, desc, answer))
+            answers[image_path, desc].add(answer)
+            answers[image_path, unlabelled_desc].add(answer)
+    return {key for key in found if len(answers[key[:2]]) > 1}
+
+
+def record_to_samples(
+    record: dict[str, Any],
+    input_dir: Path,
+    rng: random.Random,
+    seen: set[tuple[str, str]] | None = None,
+    ambiguous: set[tuple[str, str, str]] | None = None,
+) -> list[dict[str, Any]]:
+    """Convert one GroundingRecord dict into zero or more VLM SFT samples.
+
+    A screenshot has one record per action, and each lists the same elements.
+    Pass one *seen* set for all records to get each of those elements once, and
+    the :func:`ambiguous_elements` of all records as *ambiguous* to leave out the
+    elements that another record makes ambiguous. Without it, only this record
+    is compared.
+
+    Returns an empty list when the image file cannot be resolved or the record
+    has no element to make a sample of.
+    """
+    image_path_rel: str = record.get("image_path", "")
+    if not image_path_rel:
+        return []
+
+    # Resolve to absolute path
+    image_abs = (input_dir / image_path_rel).resolve()
+    image_uri = image_abs.as_uri()  # file:///...
+
+    if seen is None:
+        seen = set()
+    if ambiguous is None:
+        ambiguous = ambiguous_elements([record])
+
+    samples: list[dict[str, Any]] = []
+
+    for desc, _, answer in _described_elements(record):
+        if (image_path_rel, desc, answer) in ambiguous:
+            continue
+        if (image_uri, desc) in seen:
+            continue
+        seen.add((image_uri, desc))
 
         sample: dict[str, Any] = {
             "messages": [
@@ -125,13 +162,10 @@ def record_to_samples(
                     "role": "user",
                     "content": [
                         {"type": "image", "image": image_uri},
-                        {"type": "text", "text": prompt_text},
+                        {"type": "text", "text": _pick_prompt(desc, rng)},
                     ],
                 },
-                {
-                    "role": "assistant",
-                    "content": f"<point>{x_c:.2f} {y_c:.2f}</point>",
-                },
+                {"role": "assistant", "content": answer},
             ]
         }
         samples.append(sample)
@@ -332,16 +366,24 @@ def convert(
     records = load_records(input_dir)
     if not records:
         logger.warning("No records found in %s – nothing to do.", input_dir)
-        return {"train": 0, "val": 0, "test": 0, "by_component": {}}
+        return {
+            "train": 0,
+            "val": 0,
+            "test": 0,
+            "skipped_ambiguous": 0,
+            "by_component": {},
+        }
 
     train_recs, val_recs, test_recs = split_records(records, seed=seed)
+
+    ambiguous = ambiguous_elements(records)
 
     # Convert each split
     def _recs_to_samples(recs: list[dict[str, Any]]) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
-        seen: set[tuple[Any, ...]] = set()
+        seen: set[tuple[str, str]] = set()
         for rec in recs:
-            out.extend(record_to_samples(rec, input_dir, rng, seen))
+            out.extend(record_to_samples(rec, input_dir, rng, seen, ambiguous))
         return out
 
     train_samples = _recs_to_samples(train_recs)
@@ -369,6 +411,7 @@ def convert(
         "val": len(val_samples),
         "test": len(test_samples),
         "total_records": len(records),
+        "skipped_ambiguous": len(ambiguous),
         "pure_static_test_records": sum(1 for r in test_recs if _is_pure_static(r)),
         "by_component": {k: dict(v) for k, v in sorted(by_component.items())},
     }
@@ -439,6 +482,7 @@ def main(argv: list[str] | None = None) -> None:
     print(f"  train : {stats['train']:>6} samples")
     print(f"  val   : {stats['val']:>6} samples")
     print(f"  test  : {stats['test']:>6} samples")
+    print(f"  skipped as ambiguous: {stats['skipped_ambiguous']}")
     print(f"  total records read: {stats.get('total_records', 'n/a')}")
 
 
