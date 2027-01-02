@@ -504,7 +504,8 @@ qontinui-train/
 
 ### Prerequisites
 
-- Python 3.10+
+- Python 3.12 to 3.14 (not 3.14.1)
+- Poetry 2.4+ (older releases ignore the release-age setting in `poetry.toml`)
 - CUDA 12.0+ (for GPU training)
 - 64GB+ RAM (for large-scale training)
 - Multiple GPUs (8x A100 recommended for full-scale training)
