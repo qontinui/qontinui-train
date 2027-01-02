@@ -22,7 +22,7 @@ Each loader (except `internal`) lives in its own module here and exposes a
    `<cache_dir>/<name>/images/`, and writes the jsonl.
 
 The HF loaders need the `datasets` package, which `qontinui-train` does not
-declare as a dependency: `pip install datasets`.
+declare as a dependency: `poetry run pip install datasets`.
 
 ## Cache layout
 
